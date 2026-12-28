@@ -105,6 +105,7 @@ Distillation / Evaluation / Iteration（OPD、在线蒸馏、评测、数据回�
 - **每天怎么分配**：仍按第四节的 4 小时模块执行（理论 60 分钟 / 源码 60 分钟 / 代码实践 90 分钟 / 实验总结 30 分钟）。「建议日程」只规定每天的主线任务和当日产出，理论读完之后，时间自然向动手实验倾斜。
 - **每周最低产出**：除各周列出的具体产出外，每周必须完成第四节的五项最低产出（算法原理总结、源码阅读与代码注释、独立实验、实验记录、技术复盘）。
 - **弹性**：日程可以按实际进度调整。时间充足时，可把任何一周展开为两周；**不要压缩核心实验**。
+- **专项加餐（不占 12 周主线）**：第六节「专项 A · 大模型架构」拆解 GLM-5.4、GLM-5.3、Kimi K3.1-Pro、DeepSeek V4.1 Flash、Qwen4-35B-A3B 五款模型。可作为平行模块按弹性时间嵌入（建议在第 1 周之后、第 7 周之前完成主体，最迟不晚于第 10 周 Agentic RL 联调）。
 - **开课前准备（不计入 12 周）**：训练环境（GPU、DeepSpeed、OpenRLHF、verl、TRL）、Qwen3-4B 或同级开源模型权重、实验记录工具（W&B / TensorBoard）和第四节的实验记录模板。
 
 ---
@@ -1082,3 +1083,233 @@ Data Feedback
 - [ ] 能够设计完整消融实验（第 2、8 周）
 - [ ] 能够分析训练指标与模型能力之间的关系（第 2、4、8、10 周）
 - [ ] 能够形成可复现的技术报告（每周，第 12 周汇总）
+
+---
+
+## 专项 A · 大模型架构
+
+> 专项定位：后训练工程师不能只把模型当成 `model(input_ids).logits` 的黑盒。**注意力结构决定 KV Cache 与长轨迹 Rollout 成本，MoE 结构决定专家并行与 RL 训练稳定性，线性注意力 / 稀疏注意力决定 Packing、Loss Mask 和 Prefix Cache 能否直接用，MTP / 投机解码头决定采样吞吐。**
+> 学习方式：与 12 周主线平行，采用「读官方模型卡 + 精读 `config.json` + 对照 Transformers / vLLM 源码 + 缩小版随机初始化模型复现」。**不要求下载 TB 级完整权重**，五个模型中只有 Qwen4-35B-A3B 适合在高端单机（H100 80GB / H200 141GB，或量化 + 表卸载方案）上做真实推理与微调冒烟实验。
+> 阅读顺序：总览表 → 共性模块 → GLM-5.3（先打标准基线）→ GLM-5.4（看同基座如何改 Loop）→ Kimi K3.1-Pro → DeepSeek V4.1 Flash → Qwen4-35B-A3B（最后落到可上手实验的模型）。
+
+### 1. 五模型横向总览
+
+以下参数均整理自 2026 年 12 月公开官方文档、模型卡与 `config.json`（快照版本以各仓库最新 commit 为准，读代码前先核对本地拉取的 `config.json`）。
+
+| 维度 | GLM-5.4 | GLM-5.3 | Kimi K3.1-Pro | DeepSeek V4.1 Flash | Qwen4-35B-A3B |
+| --- | --- | --- | --- | --- | --- |
+| 一句话架构 | 在 GLM-5 基座上把中间 28 层改成循环两轮的 **Loop Transformer** | 标准 **MLA + DSA 稀疏注意力 + 细粒度 MoE**，GLM-5 系列后训练基座 | **KDA 线性注意力 + Gated DSA** 混合注意力 + **LatentMoE** | **Causal Encoder-Decoder（CED）** 非对称架构 + CSA2 + Engram 记忆 | **Gated DeltaNet + QSA** 混合注意力 + 细粒度 MoE + **PLE** 表 |
+| 权重开放 | 否（仅 API） | 是（`zai-org/GLM-5.3`） | 是（`moonshotai/Kimi-K3.1-Pro`） | 是（`deepseek-ai/DeepSeek-V4.1-Flash`，MIT） | 是（`Qwen/Qwen4-35B-A3B`，Apache-2.0） |
+| 总参数 / 激活参数 | 约 750B MoE（未单独公布激活参数） | 约 750B / 约 40B | 2.8T / 104B（激活约 3.7%） | 552B 主干 + 约 196B Engram；Prefill 激活约 8B，Decode 激活约 16B | 35B 主干 / 约 3～3.8B 激活；另有 20.5B PLE 表 + 可选约 2B MTP，整包权重约 56～57.5B |
+| 层数与排布 | 逻辑 78 层：Prelude L1–26 + Loop L27–54（跑两遍）+ Coda L55–78 | 78 层（前 3 层 Dense MLP，后 75 层 MoE）+ 1 层 MTP | 93 层（第 1 层 Dense，第 2–93 层 LatentMoE） | 40 层 = 20 层 Causal Encoder + 20 层 Decoder（另有 3 层 DSpark 草稿头） | 40 层 = 10 组 ×（3 层 Gated DeltaNet + 1 层 QSA），PLE 挂在第 2 解码层 |
+| 注意力机制 | 基座为 MLA + DSA；Pass 2 无 Indexer，用 **Two-Bank Sparse MLA**（Pass 1 稀疏前缀 + 128 token 滑窗）做一次 Softmax | MLA（`kv_lora_rank=512`、`q_lora_rank=2048`）+ DSA Indexer（32 头 × 128 维，`index_topk=2048`） | 69 层 **KDA**（门控 Delta 线性注意力）+ 24 层 **Gated DSA**（Gated MLA + 稀疏索引，每 4 层 1 次 + 末层；替换 K3 的全注意力 Gated MLA） | MLA 系 **CSA2**（跨层 KV 共享 + 稀疏索引 Full / Reindex / Reuse 三种模式）+ 128 token SWA | 30 层 **Gated DeltaNet**（32 V 头 / 16 QK 头，头维 128）+ 10 层 **QSA**（16 Q / 2 KV 头，头维 256；MQA Indexer） |
+| 稀疏索引预算 | `top-k = 2048`；Pass 2 直接复用 Pass 1 的索引 | `index_topk=2048`，`index_topk_freq=4`（每 4 层共享一次索引），`index_skip_topk_offset` 直通最近位置 | Indexer 32 头 × 128 维，`index_topk=2048` | Indexer 32 头 × 128 维，`index_topk=512`；先按 8 token 成块粗选（`candidate_topk_blocks=2048`）再精排 | 历史按 4 token 成组求均值（4 头 query + 1 共享 key 的 MQA Indexer），最多选 512 组 ≈ 2,048 token 预算 |
+| MoE 配置 | 沿用 GLM-5 系 MoE（Loop 层权重两轮共享） | 256 路由专家选 8 + 1 共享；专家中间维 2048；sigmoid + `noaux_tc`，`routed_scaling_factor=2.5` | **LatentMoE**：896 路由选 16 + 2 共享；专家先在 3,584 维潜空间计算（隐宽 7,168），专家中间维 3,072；SiTU-GLU 激活 | 384 路由专家选 6 + 1 共享；`sqrtsoftplus` 打分 + `noaux_tc`，`routed_scaling_factor=1.5` | 256 路由专家选 8 + 1 共享；专家中间维 512（细粒度） |
+| 残差 / 隐藏流 | **Damp Gate** 门控渐进写回：`x_1 = x_0 + β_1(h_1 - x_0)`，`β` 由 RMSNorm + Linear + Sigmoid 产生，逐 token 独立 | 标准单残差流，`hidden_size=6144` | 8 组 Block Attention Residual（块级注意力残差分组）；隐宽 7,168，注意力头 96 | **Single-Pass mHC**：4 条并行残差流（`hc_mult=4`，Sinkhorn 约束混合矩阵），隐宽 5,120 | **4 支路门控残差**（Gated Residual，瓶颈秩 256）：4 份 2,048 维隐藏流分别演化、门控混合 |
+| 记忆 / 查表参数 | 无独立 n-gram 表；靠循环增加有效深度 | 无 | 无 n-gram 表；KDA 维护固定大小递归状态 | **Engram**：第 1、14 层各挂一张约 3.84 亿行的 n-gram 哈希表（最长 4-gram），合计约 196B 参数，可放 CPU / SSD 稀疏读取 | **PLE（Per-Layer Embedding）**：1,000 万基础 n-gram 词表的二元 / 三元组嵌入表（20.5B 参数），每 token 查 16 行（8 bigram + 8 trigram）+ 短卷积，支持 SSD 懒加载 |
+| 位置编码与上下文 | 1M 上下文，最大输出 128K | RoPE `rope_theta=8,000,000`，1M 上下文，最大输出 128K | 1M 上下文（1,048,576）；KDA 层靠递归状态，稀疏注意力层用 NoPE / 门控 MLA 设计 | YaRN（factor=16，原始 64K → 1M）；`sliding_window=128` | 1M 原生上下文；`reasoning_effort` 支持 off / low / high / xhigh |
+| 视觉与投机解码 | 原生多模态（投影 24 层 ViT 特征入文本流）；文本参数与 GLM-5.3 一致 | 纯文本旗舰（注：GLM-5.3-Flash 才是 KDA + 稀疏 MLA 的原生多模态 320B-A18B，别混淆） | MoonViT-V2（401M）；DSpark 5 层 MLA 草稿头 | DeepSeek-ViT（32 层，3×3 pixel-unshuffle）；DSpark 3 层草稿（每次预测块大小 5，Markov rank 256） | 27 层 ViT（patch 16，2×2 合并，视频 2 fps 相邻帧配对注意力）；可选 1 层混合 MTP（约 2B） |
+| 权重量化与体积 | 闭源 API | BF16 约 1.4 TiB（另有官方/社区 FP8、MXFP4 版） | 原生 **MXFP4 权重 / MXFP8 激活（QAT）**，权重约 1.56 TB | BF16/FP8 原版 + 低比特量化（Engram 常单独保 4-bit 放 SSD） | BF16 主干需单张 H200（141GB）级，FP8 可上 H100 80GB；PLE 可卸载到 SSD |
+
+> 注意「名字里的参数量 ≠ 磁盘/显存占用」：Qwen4-35B-A3B 整包含 20.5B 的 PLE 表，Kimi K3.1-Pro 是 2.8T 总参的 MXFP4 权重，DeepSeek V4.1 Flash 的 196B Engram 表和 MoE 主干要分开算显存与 SSD/内存驻留策略。
+
+### 2. 先补齐的 7 个架构共性模块
+
+这五个模型大量复用同一批底层组件，先把这 7 块吃透，读五个模型时只需看「排列组合与增量改动」：
+
+1. **MLA（Multi-head Latent Attention）**：KV 压成低秩潜向量（如 `kv_lora_rank=512` + 64 维 RoPE 支路）缓存，推理时用矩阵吸收避免展开全部头维度。对照 GQA/MQA 算一遍每 token KV Cache 字节数（bf16 下 `(kv_lora_rank + qk_rope_head_dim) × 2 bytes × 层数`）。
+2. **稀疏注意力与 Indexer（DSA / Gated DSA / QSA / CSA2）**：共同套路是「轻量 Indexer 给全历史打分 → 选 Top-K（或 Top-Block）→ 只在选中的 token 上算主注意力」，让长上下文的注意力开销接近与长度解耦。重点分清三种省钱手段：
+   - 选得准：Indexer 的 head 数、维度、RoPE 方式（如 `indexer_rope_interleave`）与训练信号（Indexer KL 蒸馏）。
+   - 复用多：跨层复用 Top-K（GLM-5.3 的 `index_topk_freq=4`）、跨解码步复用、跨循环轮次复用（GLM-5.4 Pass 2）、跨层复用 KV（DeepSeek `kv_source_layer_ids`）。
+   - 粗精排：块级粗筛再 token 级精排（DeepSeek V4.1 Flash 的候选块机制、Qwen4 QSA 的 4-token 分组）。
+3. **线性注意力 / Delta Rule（KDA、Gated DeltaNet）**：不保存全量历史 KV，而是维护固定大小的递归状态矩阵 $S_t = \alpha_t S_{t-1} + \Delta(\text{delta rule 更新})$。要弄清：为什么它有 O(1) 解码状态但会损失精确检索能力 → 为什么必须按 3:1 或 69:24 混入全局/稀疏注意力层 → 为什么 Packing、Prefix Caching、CP 并行和投机解码验证在混合架构上比纯 Transformer 麻烦。
+4. **MoE 路由与负载均衡**：`sigmoid` 与 `sqrtsoftplus` 打分、`noaux_tc`（无辅助损失、靠可学习 bias 选 Top-K 而不干扰主 Loss）为什么成为主流；共享专家与路由专家分工；`routed_scaling_factor` 的作用；LatentMoE（先降维到 3,584 再进专家）如何同时省专家参数和 EP 通信量；路由器保持 FP32/BF16 不量化、量化时排除 `mlp.gate` 的原因。
+5. **多流残差与门控写回（mHC / Gated Residual / Damp Gate）**：从标准 `x = x + f(x)` 扩展到 4 条残差流混合（Sinkhorn 双随机约束或低秩门控），以及 GLM-5.4 把循环输出按比例 `β` 写回残差流，解决的核心问题都是**残差尺度与激活分布稳定**。直接决定训练时 Loss 是否发散、后训练 SFT 能否稳住预训练分布。
+6. **n-gram 查表记忆（PLE / Engram）**：把局部短语、固定搭配等「记忆型」负载从 FFN/注意力里卸载到稀疏嵌入查表。算力开销几乎为零，但参数体积巨大、访存模式变成稀疏 Gather——因此天然适合放内存/SSD 按需读取，也带来「部署显存 ≠ 模型名字参数量」和「微调时表参数要不要冻结」的新问题。
+7. **MTP / 投机解码头（MTP、DSpark）**：在主模型旁挂轻量草稿层，一次草拟多个 token 再由主模型并行验证。GLM-5.3 有 1 层 MTP，DeepSeek 用 DSpark（3 层、块大小 5、带低秩 Markov 先验），Kimi K3.1-Pro 用 5 层 DSpark 草稿并复用目标层 hidden states，Qwen4 可选 1 层混合 MTP。对后训练的意义：**Rollout 采样吞吐直接决定 RL 效率**，而 RL 更新后草稿头分布漂移、接受率下降，需要同步训练草稿头。
+
+### 3. 逐模型精读
+
+#### 3.1 GLM-5.3：后训练基座的标准范式（建议第一个读）
+
+- **定位**：同族 GLM-5.2 的纯后训练升级版（基座未换），理解它的架构是理解 GLM-5.4 的前提。GLM-5.4 的底座和它同构，先把它读透。
+- **核心 `config.json` 字段速查**（`model_type: glm_moe_dsa`）：
+
+| 模块 | 字段与值 | 要读懂的点 |
+| --- | --- | --- |
+| 骨架 | `num_hidden_layers: 78`、`hidden_size: 6144`、`vocab_size: 154880`、`max_position_embeddings: 1048576` | 词表、RoPE `rope_theta=8,000,000` |
+| MoE | `n_routed_experts: 256`、`num_experts_per_tok: 8`、`n_shared_experts: 1`、`moe_intermediate_size: 2048`、`first_k_dense_replace: 3`、`scoring_func: "sigmoid"`、`topk_method: "noaux_tc"`、`routed_scaling_factor: 2.5`、`moe_router_dtype: "float32"` | 前 3 层 Dense 打地基；router 用 FP32 防精度丢失导致误路由 |
+| MLA | `q_lora_rank: 2048`、`kv_lora_rank: 512`、`num_attention_heads: 64`、`qk_nope_head_dim: 192`、`qk_rope_head_dim: 64`、`v_head_dim: 256` | 权重名 `q_a_proj → q_a_layernorm → q_b_proj` 和 `kv_a_proj_with_mqa → kv_a_layernorm → kv_b_proj` 一一对应 |
+| DSA | `index_n_heads: 32`、`index_head_dim: 128`、`index_topk: 2048`、`index_topk_freq: 4`、`index_skip_topk_offset: 3` | `index_topk_freq` / 每 4 层 1 个带 Indexer 的层：相邻层共享稀疏索引以摊薄成本；开头几个位置直通保底局部依赖 |
+| MTP | `num_nextn_predict_layers: 1` | 第 78 层（`model.layers.78`）含 `eh_proj`、`enorm`、`hnorm`、`shared_head.norm` |
+
+- **源码学习**：
+  - 官方模型卡 `zai-org/GLM-5.3` 与 Transformers 中的 `glm_moe_dsa`（`GlmMoeDsaForCausalLM`）建模文件。
+  - vLLM / SGLang 中对应的 MLA + sparse indexer 前向实现，重点看 top-k indices 如何在相邻层间传递与复用。
+- **动手实验（不需要下载权重）**：
+  - 拉取 `config.json`，写脚本计算：总参数量、每 token 激活参数量（分 MoE 专家、共享专家、注意力、Dense 层、Embedding 拆开算）、1M 上下文下 MLA KV Cache（含 Indexer key cache）的理论显存。与模型卡/社区数据核对误差在 5% 以内。
+  - 用 `AutoConfig` 把层数改成 8、`n_routed_experts` 改成 32，随机初始化一个小号 `GlmMoeDsaForCausalLM`，前向跑通并打印 MLA `q_a/q_b`、`kv_a/kv_b` 和 Indexer 输出的张量形状。
+
+#### 3.2 GLM-5.4：Loop Transformer（重点看「不改基座、后训练改造架构」）
+
+- **定位**：智谱首个 Loop Transformer 旗舰。核心思路是**不从零预训练权重共享网络，而是拿已完成预训练的 GLM-5 基座，用进一步训练把中间 28 层改造成循环块**。这与本计划主线（后训练提升能力）直接相关：能力提升部分从「堆参数 / 拉长输出 token」转移到「单次前向内的循环隐深度」。
+- **架构数据流（官方披露的层次划分）**：
+
+```text
+Input Embedding（文本 Embedding + 投影后的 24 层 ViT 视觉特征）
+    ↓
+Prelude：L1–L26（26 层，不循环）
+    │  L1–2 缩放系数 ×2；L3–26 按 [无 Indexer ×3, 带 Indexer ×1] 排布（缩放 ×6）
+    ↓
+Loop Pass 1：L27–L54（28 层，缩放 ×7）
+    │  DSA 块：带 Indexer 层算 Top-K=2048，其余 4 层一组复用 Prelude/前序索引
+    ↓
+Damp Gate 1：x1 = x0 + β1 · (h1 - x0)      （β1 = σ(Linear(RMSNorm(x0, h1)))，逐 token 门控）
+    │  产出状态 x1（第一轮侧重温和建立全局上下文状态）
+    ↓
+Loop Pass 2：L27–L54（与 Pass 1 共享全部权重，缩放 ×28）
+    │  无 Indexer：直接复用 Pass 1 的 Top-K 稀疏索引（不多花检索开销）
+    │  Two-Bank Sparse MLA：对「Pass 1 稀疏前缀 KV」+「Pass 2 自生成的 128-token 滑窗 KV」做一次 Softmax
+    ↓
+Damp Gate 2：x2 = x1 + β2 · (h2 - x1)      （第二轮放开门控充分写回精炼结果）
+    ↓
+Coda：L55–L78（24 层，不循环，按 DSA 块排布，缩放 ×6）
+    ↓
+Final RMSNorm → LM Head（1M 上下文 / 最大输出 128K）
+```
+
+- **三项关键工程取舍（务必能讲清为什么这么做）**：
+  1. **门控渐进更新（Damp Gate）**：朴素地把每轮输出覆盖残差流会让激活范数随轮数膨胀、偏离后续层熟悉的分布。独立逐 token 门控让第一轮小步写回稳尺度、第二轮大步写回做精炼；难预测的 token 首轮步长更大。
+  2. **KV Cache 全局共享 + 滑窗独立（Two-Bank）**：如果为第二轮保留一整份 KV，1M 上下文显存翻倍；改为「复用 Pass 1 稀疏 KV + 只存 Pass 2 的 128 token 滑窗 KV」，多一轮循环的额外 KV 显存只是一个窗口。
+  3. **复用稀疏索引**：Pass 2 不重算 Indexer，检索开销零增加。官方 30B 同参数消融显示，整体训练计算量只增加约 10%，数学/长文本指标提升且输出 token 长度缩短 10%～14%（部分隐式推理被压进了循环隐深度，而非外显 CoT）。
+
+- **与后训练的关系**：
+  - 它证明了**架构改造可以作为后训练阶段的一种手段**（Continued Training / Post-training 把非共享层变成共享循环层）。思考：改造时原始中间层权重怎么初始化到共享层？Damp Gate 初始偏置怎么设才能让初始行为接近原模型？
+  - 对 RL Rollout 的影响：同样输出 token 预算下算力增加（78 层物理执行相当于 106 层深度），但推理链更短；采样时需要关注「马拉松式思考」与 `max_tokens` 截断风险。
+- **源码与资料**：官方 GLM-5.4 模型介绍页（`docs.bigmodel.cn/cn/guide/models/glm-5.4`，含 Loop 结构图）；论文/资料对照 Universal Transformer（2018）、循环深度语言模型（Looped / Recurrent Depth Transformers）。
+- **动手实验**：用 PyTorch 手写一个最小 `MiniLoopBlock`（随机初始化 Transformer 层 × 共享 ×2 + Damp Gate + 简化版索引复用），验证：① 不加 Damp Gate 直接覆盖时，隐藏态 L2 范数随循环轮数的变化；② 加 Damp Gate 后范数与输出 logits KL 的变化；③ Two-Bank KV 相比全量保存两遍 KV 的显存字节数差。
+
+#### 3.3 Kimi K3.1-Pro：混合线性注意力 + LatentMoE + 量化感知训练
+
+- **定位**：K3 的后训练大升级版——**底座架构基本不变，能力提升主要来自数百个下游领域的大规模联合强化学习**。它和 GLM-5.3 → 5.4 形成绝妙对照：一个改架构，一个死磕后训练 RL。架构上的最大改动是把 K3 的 24 层全注意力 Gated MLA 换成了 **Gated DSA**。
+- **核心规格表**（对照官方 Model Card 与 `config.json`）：
+
+| 模块 | 参数值 | 设计意图与后训练关注点 |
+| --- | --- | --- |
+| 规模 | 总参 2.8T、激活 104B；93 层，隐藏维 7,168，词表 163,840 | 权重以 MXFP4 存储约 1.56 TB，原生权重 BF16 约 5.6 TB；2.8T 总量决定 EP 通信规模 |
+| 注意力配比 | 69 层 KDA + 24 层 Gated DSA（每第 4 层 + 最后一层） | 75% 层是 O(1) 递归状态的线性注意力，负责吞吐；1/4 层保留稀疏全局注意力兜底精确检索 |
+| KDA 层 | 96 头、头维 128、短卷积核宽 4 | Kimi Delta Attention：带遗忘门的门控 DeltaNet 变体；无传统 KV Cache，维护固定大小状态矩阵 |
+| Gated DSA 层 | 96 头，MLA `q_lora_rank=1536`、`kv_lora_rank=512`（+64 RoPE 维），带输出门控（Sigmoid Gate）；Indexer 32 头 × 128 维，Top-K = 2,048 | 每层缓存 576 维 latent KV（512 压缩 KV + 64 RoPE）+ Indexer key；长上下文注意力只读 Top-2,048 token，全局打分交给轻量 Indexer |
+| LatentMoE | 第 2–93 层为 MoE（第 1 层 Dense）；隐藏维先压到 `latent_moe_dim=3584` 再进专家；896 路由专家选 16 + 2 共享，专家中间维 3,072；激活函数 SiTU-GLU | 路由和专家计算都在一半宽度的潜空间完成，降低 EP All-to-All 通信量与专家权重体积 |
+| 量化与草稿 | 权重 MXFP4（32 个元素共享一个 E8M0 scale）、激活 MXFP8，QAT 训练得到；注意力/router/共享专家/Embedding/LM Head 保持 BF16；DSpark 5 层 MLA 草稿头（`block_size` 级并行草拟） | 训练时就适应 MXFP4 量化，避免后训练量化掉点；**后训练提示**：如果你再对 MXFP4 checkpoint 做 SFT/RL，要弄清框架反量化路径和 master weight 精度 |
+
+- **与后训练的关系**：
+  - **RL 在超大 MoE 上的路由稳定性**：896 选 16 的极端稀疏度下，RL 的 on-policy 分布漂移比 SFT 大得多——路由 Top-K 一旦因微小 logit 变化翻转，重要性采样比率 $\pi_\theta/\pi_{\text{old}}$ 会在 token 级剧烈跳动（这也是第 8 周 GSPO 序列级重要性采样在 MoE RL 上特别重要的原因）。
+  - **混合线性注意力的 RL Rollout 与训练不一致**：vLLM 采样时 KDA 层走递归状态缓存，训练端算 logprob 时走 chunk-wise 并行前向，两种 kernel 数值误差叠加稀疏注意力，会放大 token 级重要性比偏差（与第 7～8 周「训练和推理模型概率不一致」直接呼应）。
+  - 模型卡要求多轮对话保留完整 `reasoning_content` 与工具调用历史（强制保留式思考），做 Agentic RL 轨迹构造和 Loss Mask 时必须遵守其 Chat Template。
+- **源码学习**：官方模型卡（Hugging Face / ModelScope `moonshotai/Kimi-K3.1-Pro`）；vLLM 中 KDA（Gated DeltaNet 系算子）与 DSA 混合层的实现；SGLang 对 LatentMoE 和 MXFP4 grouped GEMM 的支持。AMD 官方技术博客（`Kimi K3.1 Pro on AMD Instinct GPUs`）对 KDA / 稀疏 MLA / LatentMoE / DSpark 的张量规格拆解非常清晰，可作辅助读物。
+- **动手实验**：
+  - 读 `config.json` 列出 93 层的 `layer_types` 排布，验证 69 KDA + 24 Gated DSA 的位置规律，并计算 1M 上下文下单层 KDA（固定状态）vs 单层 Gated DSA（latent KV + index cache + 滑窗）各自占多少字节，解释为什么 69+24 的配比能同时压低显存和保住长文召回。
+  - 用 PyTorch 写一个 50 行的简化 DeltaNet 递推（`S_t = decay * S_{t-1} + β_t (v_t - S_{t-1} k_t) k_t^T`），对比「逐 token 递推」和「分块矩阵并行前向」的数值误差（fp32 vs bf16），亲身体会 Rollout 与 Training 前向模式不一致的来源。
+
+#### 3.4 DeepSeek V4.1 Flash：Causal Encoder-Decoder + CSA2 + Engram
+
+- **定位**：2026 年 9 月首发、10 月（1017）与 12 月（1214）连续后训练迭代的非对称架构旗舰。它把输入侧（Prefill）和生成侧（Decode）拆开设计：**Prefill 每 token 只激活约 8B，Decode 激活约 16B**。因为 Agent 场景「读上下文远多于写答案」，压低输入激活和 KV Cache 直接砍 Agent 运行成本。
+- **核心架构拆解**：
+
+| 模块 | 规格与配置 | 为什么这样设计 |
+| --- | --- | --- |
+| CED 主干 | 40 层 = 20 层 Causal Encoder + 20 层 Decoder；`hidden_size=5120`，64 个 Q 头，`head_dim=512`（超宽 Q 投影），`qk_rope_head_dim=64` | Decoder 的全局 KV 直接来自 Encoder 末端状态，而不是每层各自重算完整 KV；Prefill 走轻量编码路径（约 8B 激活），Decode 走完整解码路径（约 16B 激活） |
+| MoE | 384 路由专家选 6 + 1 共享；`scoring_func: "sqrtsoftplus"`，`topk_method: "noaux_tc"`，`norm_topk_prob: true`，`routed_scaling_factor: 1.5`；`swiglu_limit: 10.0` | 极细粒度专家 + sqrtsoftplus 平滑打分；SwiGLU 限幅（±10）与极小 `rms_norm_eps`（`1e-20`）服务于大规模数值稳定性 |
+| CSA2 注意力 | MLA 式压缩稀疏注意力（Compressed Sparse Attention 2）+ 128 token SWA；`compress_ratios` 控制各层 KV 压缩比（0 表示不压缩的锚点层）；`kv_source_layer_ids: [2, 8, 14, 20]` 跨层供给 KV；`index_source_layer_ids` 8 个层负责索引 | 三种层角色省算力：**Full**（生成 KV 与索引）、**Reindex**（复用来源层 KV、重选 Top-K）、**Reuse**（KV 和 Top-K 都复用）；Indexer 选 Top-512（先按 8 token 块粗选 2,048 候选块再精排）。成长中的全局 KV Cache 约 3.125 KiB/token（bf16 口径），相对上代 HBM 占用降至约 1/4 |
+| Engram 条件记忆 | `engram_layer_ids: [1, 14]`，两张各约 3.84 亿行的表（共约 196B 参数）；最长 4-gram 哈希键（`engram_max_ngram_size=4`），`engram_n_heads=8`、`head_dim=256` | 把 2～4 个 token 组成的短语直接哈希查表取向量融合进隐藏态。总参数大但每 token 只读极少数行，推理时可放主机内存 / SSD 做稀疏 IO |
+| 残差结构 | Single-Pass mHC：`hc_mult=4`（4 条残差流），`hc_sinkhorn_iters=20`、`hc_eps=1e-6` | 一次前向路径内完成 4 流输入混合与残差更新，Sinkhorn 行列归一化把混合矩阵约束为近似双随机矩阵，防止多流尺度漂移 |
+| 位置编码 | YaRN：`factor=16`、`beta_fast=32`、`beta_slow=1`，从原始 65,536 外推到 1,048,576；`compress_rope_theta=160000` | 压缩 KV 通道用独立更大的 RoPE base 适配长距离，SWA 局部通道与压缩通道解耦 |
+| 多模态与 DSpark | DeepSeek-ViT（32 层、hidden 1024、patch 14、3×3 pixel-unshuffle）+ 两层 Aligner；3 层 DSpark 草稿头（`num_nextn_predict_layers=3`，`dspark_block_size=5`，`dspark_markov_rank=256`，草稿头自带轻量 MoE：128 专家选 3） | 单图最多约 1,024 图像 token；DSpark 取主干第 37–39 层 hidden states 草拟 5 个 token，一次并行验证 |
+| 后训练与版本演进 | 官方披露原代使用后训练 SFT、RL 与在线策略蒸馏（OPD）；1017 版强调自反馈 RL 缩短任务时间与输出长度；1214 版强化**并行工具调用**（并行读取多个文件、减少串行等待）与 Computer Use / 长程 Agent 能力 | 架构（低 Prefill 成本 + 极低 KV Cache）和后训练目标（更少交互轮次、并行工具调用）是一起设计的：第 9～10 周 Agentic RL 的「成本 $C_{\text{cost}}$」在模型层就被优化了 |
+
+- **源码学习**：
+  - HF `deepseek-ai/DeepSeek-V4.1-Flash` 的 `config.json`（注意区分原版与社区裁剪专家版：原版是 384 专家，`expert_remap.json` 是裁剪部署版才有的映射文件）。
+  - Transformers / vLLM 对 `deepseek_v41`（CSA2、Engram、mHC、DSpark）的支持实现；分布式训练侧可参考 MindSpore HyperParallel 官方博客对 CSA2（CP/TP 下共享 KV 与离散 Top-K 重算一致性）和 Engram（CPU 常驻 FP32 表 + 稀疏查表去重搬运 + SparseAdam 优化器）的拆解——这两篇把训练侧工程难点写得非常透。
+- **动手实验**：
+  - 用 YaRN 公式手算 `factor=16, beta_fast=32, beta_slow=1` 对各频率维度的缩放系数，理解为什么高频（局部位置）几乎不动、低频（全局位置）做插值。
+  - 写一个小脚本模拟 CSA2 的 Full / Reindex / Reuse 三种层在随机 Top-K 索引下的 KV Cache 总占用和读取次数，对比「每层独立 KV」省了多少显存。
+  - 仿真 Engram 稀疏查表：构造 1 万行嵌入表，对一批文本算 2/3/4-gram 哈希并查表，统计「平均每 token 激活字节数」与「整表体积」的比值，解释为什么 Engram 适合放 SSD 而不适合按常规稠密层做张量并行切分。
+
+#### 3.5 Qwen4-35B-A3B：唯一适合单机上手实测的混合架构 MoE
+
+- **定位**：2026 年 12 月 4 日 Apache-2.0 开源，把 Qwen3.8-Flash-Next 的架构预览变成了带 day-0 全生态支持（Transformers、vLLM、SGLang、llama.cpp、MLX、**TRL**）的生产模型。它是本专项里**最适合拿来做真实前向、LoRA、GRPO 冒烟实验的底座**，但要注意官方命名「35B-A3B」只指主干。
+- **核心架构拆解**（对照官方 README 与 `config.json`）：
+
+| 模块 | 配置与数值 | 源码 / 实验观察点 |
+| --- | --- | --- |
+| 参数账本 | 35B 主干（每 token 激活约 3～3.8B）+ **20.5B PLE 表**（挂在第 2 解码层）+ 可选约 2B 单层混合 MTP 头 → 整包权重约 56～57.5B | 下载前看磁盘空间；部署时 PLE 支持 SSD 懒加载（mmap / lazy mode），不占常驻显存 |
+| 40 层排布 | 10 组重复单元，每组 = 3 层 Gated DeltaNet + 1 层 QSA（每层后接 MoE） | 层号 3、7、11、…、39（按 0 起或 1 起口径在代码里核对）是全注意力稀疏层，其余是线性注意力 |
+| Gated DeltaNet | 32 个 V 头、16 个 QK 头（GQA 式头配比）、头维 128；门控 + Delta Rule 更新递归状态 | 固定大小循环状态：无随序列增长的 KV Cache，但严格依赖上下文状态连续性 |
+| QSA（Qwen Sparse Attention） | 16 Q 头 / 2 KV 头，头维 256；Indexer 为 4 个 query 头 + 1 个共享 key 头的 MQA：把历史按 **4 token 成组对 key 求平均**，最多选 **512 组**，展开成最多 **2,048 token**（外加未凑满一组的最新几个 token） | 与 DSA 的区别：DSA 是 token 级打分选 Top-K，QSA 先做 4-token 块平均做块级检索再在块内细读——索引成本更低 |
+| MoE 与残差 | 256 路由专家选 8 + 1 共享，专家中间维仅 **512**（极细粒度）；**4 支路门控残差**：每 token 以 4 份 2,048 维隐藏流起步，每个注意力/MoE 前用学习门控（瓶颈秩 256）混合成单输入，处理后按流门控回流 | 和 mHC 对比读：都是多流残差，Qwen4 用低秩瓶颈门控混合，DeepSeek 用 Sinkhorn 双随机约束 |
+| 位置与上下文 | 原生 1M（1,048,576）上下文；词表 248,320（padded）；`reasoning_effort` 四档：`off` / `low` / `high`（默认）/ `xhigh` | `off/low` 不一定省 token（简单档可能触发重试反而更长），做 RL 评测时要实测 |
+| 视觉与 MTP | 27 层 ViT，patch 16×16、空间 2×2 合并成一个视觉 token；视频 2 fps 采样、相邻两帧配对做全注意力；可选 1 层混合 MTP（2B）草稿器 | 官方在 Apple Silicon + Q4 下实测 3 个草稿 token 提速约 22% |
+| 后训练生态 | 官方模型页与生态配方直接给出 **TRL `AsyncGRPOTrainer` + LoRA** 示例；支持 `reasoning_effort` 通过 chat template 切换 | 社区反馈提示：这类混合架构 + PLE 做 GRPO 时容易过拟合（如路由/查表分布偏移），要用独立验证集和 KL 约束盯紧 |
+
+- **与其他四个模型的关系**：它是「线性注意力 + 块级稀疏注意力 + 多流门控残差 + n-gram 记忆表 + MoE」五种技术的集大成者，看懂它之后回头看 Kimi K3.1-Pro（线性注意力 + token 级稀疏注意力 + LatentMoE）会觉得非常亲切。
+- **源码学习**：
+  - HF `Qwen/Qwen4-35B-A3B` 官方 README、HF Blog `Welcome Qwen 4` 与 `config.json`。
+  - Transformers 中 Qwen4 建模源码（`modeling_qwen4*.py`）：重点看 Gated DeltaNet 的 `recurrent_state` 如何初始化/传递、QSA Indexer 的 `topk` 分组索引如何映射回原始 token 位置、4 支路门控残差的 `hidden_states` 张量形状（`[B, S, 4, D]` 还是合并维度）、PLE 的查表行索引生成。
+  - TRL 官方 Qwen4 GRPO/LoRA 示例与 vLLM `qwen4` 启动参数（例如 `--speculative-config` 中 MTP 的 `index_share_for_mtp_iteration`）。
+- **动手实验（本专项的重头实测，按硬件条件二选一）**：
+  - **条件 A（有 H100 80GB / H200 141GB 或多卡资源）**：
+    1. 用官方 FP8 / BF16 模型在 vLLM 或 Transformers 跑通推理，检查 `output_hidden_states` 确认残差流结构，统计开启/关闭 MTP 的吞吐差异与草稿接受率。
+    2. 跑官方 TRL LoRA SFT 小样本（几百条即可）与一个最小 GRPO 步：重点验证三件事——① Packing 开关打开/关闭时，Gated DeltaNet 层是否正确重置了序列间 recurrent state（否则会跨样本串状态！）；② 观察训练初期 router 负载、KL、Entropy 曲线与 GRPO 过拟合现象；③ 尝试冻结 PLE 表 vs 解冻 PLE 表对显存和收敛的影响。
+  - **条件 B（只有消费级显卡 / Mac）**：
+    1. 拉取官方 `config.json`，按比例缩小（如 `num_hidden_layers=8`、保持 3:1 比例、`hidden_size` 与专家中间维缩小、PLE 表 vocab 缩小到 10 万），用随机初始化权重在 CPU/单卡跑通 `AutoModelForCausalLM`（或多模态类）前向，核对 QSA Top-K 索引范围、Gated DeltaNet 状态形状和 4 流残差维度。
+    2. 如果有 32GB 以上统一内存 Mac，可用 GGUF + llama.cpp 的 PLE SSD 懒加载模式实测 Q4 推理速度与 PLE 磁盘 IO 占用。
+
+### 4. 把五个模型串起来：四条核心技术路线对比
+
+学完不要停留在「五张孤立的配置表」，要能回答下面四组路线之争：
+
+| 问题 | 路线 A | 路线 B | 路线 C / 折中 | 后训练视角怎么选 |
+| --- | --- | --- | --- | --- |
+| 百万上下文怎么省钱 | **全 MLA/稀疏注意力压 KV**：GLM-5.3（MLA + DSA，Token 级 Top-2,048） | **线性注意力扛大头**：Kimi K3.1-Pro（69 KDA + 24 DSA）、Qwen4（3:1 DeltaNet + QSA） | **跨层共享 + 块检索 + 非对称输入输出**：DeepSeek V4.1 Flash（CED + CSA2） | 长轨迹 Rollout 并发数受 KV Cache 与状态缓存限制；线性注意力模型做 Prefix Caching、多轮续写和训练端重算时要格外小心 |
+| 不堆激活参数怎么变聪明 | **加有效深度（循环）**：GLM-5.4（28 层共享跑两遍） | **加稀疏容量（MoE）**：Kimi 2.8T/104B、GLM 750B/40B、DeepSeek 552B | **加查表记忆（PLE/Engram）**：Qwen4（20.5B PLE）、DeepSeek（196B Engram） | 记忆型知识用查表/专家，推理链深度用循环或外显 CoT；RL 对 MoE 路由抖动敏感，对循环模型则体现为单 token 延迟与 token 效率的权衡 |
+| 隐状态怎么传得更稳 | **多流残差 + 门控混合**：Qwen4（4 流低秩门控） | **多流残差 + Sinkhorn**：DeepSeek mHC、Kimi 块级注意力残差 | **单残差 + 跨轮 Damp Gate**：GLM-5.4 | 做 SFT 初始化检查（从 Base 转 SFT 的第一百步 Loss）和 LoRA 注入位置时，多流残差意味着 `o_proj`/`down_proj` 输出维度与挂载点要核对源码，不能照搬标准 LLaMA 层经验 |
+| 推理加速组件与 RL 的关系 | **MTP 头随主模型附带**：GLM-5.3（1 层 MTP）、Qwen4（独立可选 2B MTP） | **DSpark 深度草稿头**：DeepSeek（3 层）、Kimi K3.1-Pro（5 层） | **API 内部协同优化**：GLM-5.4（循环 + 索引复用 + 算子融合） | RL 的 Rollout 端如果开投机解码，必须确认验证阶段的分布与主模型严格一致；每次大更新后草稿头接受率会下降，必要时要同步蒸馏/更新草稿头 |
+
+### 5. 建议日程（10 个学习日，弹性嵌入 12 周主线）
+
+每天仍按 4 小时模块分配（理论/资料 60 分钟、源码与 config 60 分钟、代码实验 90 分钟、记录复盘 30 分钟）。可集中两周完成，也可拆成 4 周、每周穿插 2～3 天完成。
+
+| 学习日 | 主线任务 | 当日产出 |
+| --- | --- | --- |
+| 第 1 天 | 读横向总览表；补齐 MLA、MoE 路由（`noaux_tc` / sigmoid）两个共性模块；拉取 GLM-5.3 `config.json` | MLA vs GQA 的 KV Cache 计算表 |
+| 第 2 天 | 精读 GLM-5.3：Transformer `glm_moe_dsa` 源码 + vLLM sparse indexer 实现；跑 8 层缩小版随机初始化模型 | GLM-5.3 参数与显存核算脚本、张量形状笔记 |
+| 第 3 天 | 精读 GLM-5.4 官方技术页：Loop 层次图、Damp Gate、Two-Bank KV、索引复用；对照 5.3 找差异 | GLM-5.3 → 5.4 架构 diff 表 |
+| 第 4 天 | 手写 `MiniLoopBlock`（共享层 ×2 + Damp Gate + 简化双路 KV）；跑残差范数与 KV 显存对比实验 | Loop 复现代码、对比曲线 |
+| 第 5 天 | 精读 Kimi K3.1-Pro：模型卡 `config.json` + KDA / Gated DSA / LatentMoE 资料；算 1M 上下文缓存账 | K3.1 注意力层配比与缓存分析笔记 |
+| 第 6 天 | 手写简化 DeltaNet（逐 token 递推 vs 分块并行），测 bf16/fp32 数值差；思考 MoE 路由对 RL 重要性采样的影响 | 线性注意力数值误差实验记录 |
+| 第 7 天 | 精读 DeepSeek V4.1 Flash：CED 数据流、CSA2 三种模式、Engram、mHC、DSpark；对照 1017 / 1214 版本说明 | DeepSeek V4.1 架构卡片、YaRN 计算核对 |
+| 第 8 天 | 精读 Qwen4-35B-A3B：官方 README + `config.json` + Transformers Qwen4 建模源码（DeltaNet 状态、QSA 分组索引、4 流残差、PLE） | Qwen4 源码阅读注释与数据流图 |
+| 第 9 天 | Qwen4 实测日：按硬件条件执行「真实模型 LoRA/GRPO 冒烟 + Packing 状态隔离检查」或「缩小版 config 随机初始化前向 + GGUF/SSD 调研」 | 实验记录（显存、吞吐、Loss、异常） |
+| 第 10 天 | 汇总五条技术路线对比表（补全自己的判断和实验证据）；完成架构与后训练关联总结；专项复盘 | 五模型对比终稿、专项总结报告 |
+
+### 6. 专项产出与验收
+
+- [ ] 一份自己核对过的五模型架构对照表（修正官方没写清或社区以讹传讹的参数，标注信息来源与快照日期）
+- [ ] 五份模型架构卡片：每份包含「层次数据流图 + 关键 `config.json` 字段 → 张量形状 → 对 SFT / RL / Agentic RL 的具体影响」
+- [ ] 核心参数与显存核算脚本（总参 / 激活参拆分、1M 上下文 KV Cache / 递归状态 / 稀疏索引缓存计算）
+- [ ] 最小可运行复现代码三件套：`MiniLoopBlock`（含 Damp Gate 与索引复用）、简化 DeltaNet（递推 vs 并行前向误差对比）、稀疏 Indexer Top-K 选择与跨层复用模拟
+- [ ] Qwen4-35B-A3B 专项实验报告：缩小版前向验证，或真实权重的 LoRA/GRPO 冒烟（必须包含 Packing 下线性注意力状态是否串样本的检查结论）
+
+### 7. 资料与源码入口
+
+| 模型 / 主题 | 入口 | 用途 |
+| --- | --- | --- |
+| GLM-5.4 官方文档 | https://docs.bigmodel.cn/cn/guide/models/glm-5.4 | Loop 结构图、Damp Gate / Two-Bank KV / 索引复用官方说明（权重未开源，以此为准） |
+| GLM-5.3 模型卡与权重 | https://huggingface.co/zai-org/GLM-5.3 ；https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3 | `config.json`、权重索引、`glm_moe_dsa` 参数核对（注意不要和 GLM-5.3-Flash 的 320B-A18B 线性注意力混合架构混淆） |
+| Kimi K3.1-Pro 模型卡与权重 | https://huggingface.co/moonshotai/Kimi-K3.1-Pro （国内镜像：https://modelscope.cn/models/moonshotai/Kimi-K3.1-Pro ） | 官方架构参数表、MXFP4 QAT 说明、Chat Template 与 `reasoning_effort` 约定 |
+| Kimi K3.1-Pro 推理实现参考 | https://www.amd.com/en/developer/resources/technical-articles/2026/kimi-k3-1-pro-on-amd-instinct-gpus.html | KDA、稀疏 MLA、LatentMoE、MXFP4 专家 GEMM、DSpark 草稿头的工程级拆解 |
+| DeepSeek V4.1 Flash 模型卡 | https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash | `config.json`（40 层 CED、384 专家、CSA2、Engram、mHC、DSpark） |
+| DeepSeek V4.1 训练并行参考 | https://www.mindspore.cn/technology-blogs/zh/2026-11-17-2 | CSA2 跨层共享在 TP/CP/重计算下的处理、Engram 稀疏表存储与优化器、Single-Pass mHC |
+| Qwen4-35B-A3B 模型卡与权重 | https://huggingface.co/Qwen/Qwen4-35B-A3B ；官方发布博客 https://huggingface.co/blog/qwen4 | `config.json`、PLE 卸载说明、MTP 配置、推理与微调（TRL GRPO）官方示例 |
+| 第三方架构图对照（辅助） | https://sebastianraschka.com/llm-architecture-gallery/ | 各模型层次排布可视化速查（辅助理解，数值一律以官方 `config.json` 复核） |

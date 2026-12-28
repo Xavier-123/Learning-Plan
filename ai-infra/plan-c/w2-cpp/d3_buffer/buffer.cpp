@@ -5,11 +5,13 @@
 int Buffer::copy_count = 0;    // 静态成员变量必须在某一个 .cpp 文件里定义一次并初始化
 int Buffer::move_count = 0;
 
+// 普通构造
 Buffer::Buffer(size_t size) : size_(size), data_(new int[size]()) {
     // 初始化列表：size_ 设为 size，data_ 指向新分配的 size 个 int（int[size]() 里的 () 会把数组清零）
     std::cout << "ctor(size=" << size << ")\n";
 }
 
+// 析构函数
 Buffer::~Buffer() {
     std::cout << "dtor(size=" << size_ << ", data=" << (data_ ? "non-null" : "null") << ")\n";
     delete[] data_;   // delete[] 对 nullptr 是安全的（什么都不做）—— 所以被移动走变成空壳的对象也能正常析构
