@@ -317,9 +317,9 @@ int main() {
     printf("gridDim=(2,1,1) blockDim=(40,1,1)\n");
 
     int* d;
-    // 在 GPU 显存上分配 256 字节。
+    // 在 GPU 显存上分配 320 字节。
     // 【建议修正】：若要匹配 <<<2, 40>>> 的 80 个 int，应改为 80 * sizeof(int) = 320 字节。
-    CUDA_CHECK(cudaMalloc(&d, 256));
+    CUDA_CHECK(cudaMalloc(&d, 320));
 
     // 启动核函数：Grid 有 2 个 Block，每个 Block 有 40 个 Thread（共 80 个 Thread）
     // 核函数启动对主机端（CPU）来说是异步的，提交任务后 CPU 会立刻继续往下执行
