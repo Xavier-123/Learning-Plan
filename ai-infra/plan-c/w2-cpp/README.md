@@ -1278,7 +1278,8 @@ Buffer& Buffer::operator=(const Buffer& other) {
     return *this;                            // 返回自身引用，支持 a = b = c 这种链式赋值
 }
 
-// ④ 移动构造：不分配新内存，直接把对方的指针拿过来，再把对方置空（这就是"偷"的全部过程）
+// ④ 移动构造：不分配新内存，直接把对方的指针拿过来，再把对方置空（这就是"偷"的全部过程），&&为右值引用
+// Buffer&& other 中的 other 是一个外号，但它只用来绑定那些“临时的、用完就扔的、或者主人明确表示不要了的 Buffer 对象”
 Buffer::Buffer(Buffer&& other) noexcept : size_(other.size_), data_(other.data_) {
     ++move_count;
     other.size_ = 0;
