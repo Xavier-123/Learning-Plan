@@ -14,6 +14,19 @@
 
 ---
 
+> **代码文件命名与运行说明**：文中每个可运行的代码块上方均标注了「文件名」与「运行方式」。所有代码按以下仓库结构组织：
+>
+> - 第一阶段 → `cuda-learning/`（`01_cpp_basics/ 02_gpu_arch/ 03_cuda_basic/ 04_memory/ 05_advanced/ 06_projects/ common/`）
+> - 第二阶段 → `gpu-operator-optimization/`（`01_basic/ 02_gemm/ 03_softmax/ 04_rmsnorm/ 05_attention/ 06_moe/ 07_benchmark/`）
+> - 第三阶段 → `performance-analysis/`（`perf_basics/ nsys/ ncu/ profiler/ llm_perf/ qwen_project/`）
+> - 第四阶段 → `engine-source-lab/`（`vllm/ scheduler/ kv_cache/ accel/ sglang/ experiments/`）
+> - 第五阶段 → `distributed-lab/`（`basics/ collectives/ topo/ pd/`）
+>
+> 「运行」命令均以对应仓库根目录为工作目录；Windows 下 `nvcc` 产物为 `.exe`；vLLM、SGLang、NCCL、`torchrun`（nccl 后端）相关实验需要 Linux 环境（WSL2 或云 GPU）。
+>
+> 标注「片段」的代码块只有 kernel 或函数定义，需按 1.6 节的「通用运行模板」补全后运行；标注「并入 xxx」的片段与同节其他片段合并保存为一个文件。
+
+
 ## 第一阶段：CUDA 编程基础（30%）
 
 > 最高优先级 · 建议 2～3 周
@@ -52,38 +65,187 @@ CUDA 是基于 C++ 扩展的，因此需要先具备一定的 C++ 阅读和编�
 - 位运算符
 - `sizeof`
 
-**代码实验**：
+##### **实验 **1：基本数据类型和内存布局
+
+> **运行**：`g++ -std=c++20 -O2 01_types.cpp -o 01_types && ./01_types`
 
 ```cpp
 #include <iostream>
+#include <iomanip>
+#include <typeinfo>
+#include <cstdint>
+
 using namespace std;
 
 int main() {
-    int a = 10;
+
+    // 1. 基本数据类型
+    int a = 100;
     float b = 3.14f;
-    double c = 3.1415926;
+    double c = 3.141592653589793;
+    char d = 'A';
+    bool e = true;
 
-    auto d = 100;
+    cout << "===== Basic Types =====" << endl;
 
+    cout << "int: " << a << endl;
+    cout << "float: " << b << endl;
+    cout << "double: " << c << endl;
+    cout << "char: " << d << endl;
+    cout << "bool: " << e << endl;
+
+    // 2. const 常量
     const int N = 1024;
 
-    cout << "a = " << a << endl;
-    cout << "b = " << b << endl;
-    cout << "sizeof(int) = " << sizeof(int) << endl;
-    cout << "sizeof(float) = " << sizeof(float) << endl;
+    cout << "\n===== Const =====" << endl;
     cout << "N = " << N << endl;
+
+    // N = 2048; // 编译错误
+
+    // 3. auto 类型推导
+    auto x = 10;
+    auto y = 3.14f;
+    auto z = 3.14159;
+
+    cout << "\n===== Auto =====" << endl;
+
+    cout << "x type: " << typeid(x).name() << endl;
+    cout << "y type: " << typeid(y).name() << endl;
+    cout << "z type: " << typeid(z).name() << endl;
+
+    // 4. 类型转换
+    int i = 10;
+    double j = 3.14;
+
+    // 隐式转换
+    double result1 = i + j;
+
+    // 显式转换
+    int result2 = static_cast<int>(j);
+
+    cout << "\n===== Type Conversion =====" << endl;
+    cout << "result1 = " << result1 << endl;
+    cout << "result2 = " << result2 << endl;
+
+    // 5. 算术运算符
+    int p = 10;
+    int q = 3;
+
+    cout << "\n===== Arithmetic =====" << endl;
+
+    cout << "p + q = " << p + q << endl;
+    cout << "p - q = " << p - q << endl;
+    cout << "p * q = " << p * q << endl;
+    cout << "p / q = " << p / q << endl;
+    cout << "p % q = " << p % q << endl;
+
+    // 6. 位运算符
+    unsigned int m = 5;  // 0101
+    unsigned int n = 3;  // 0011
+
+    cout << "\n===== Bitwise =====" << endl;
+
+    cout << "m & n = " << (m & n) << endl;
+    cout << "m | n = " << (m | n) << endl;
+    cout << "m ^ n = " << (m ^ n) << endl;
+    cout << "~m = " << (~m) << endl;
+    cout << "m << 1 = " << (m << 1) << endl;
+    cout << "m >> 1 = " << (m >> 1) << endl;
+
+    // 7. sizeof
+    cout << "\n===== Sizeof =====" << endl;
+
+    cout << "sizeof(int): " << sizeof(int) << endl;
+    cout << "sizeof(float): " << sizeof(float) << endl;
+    cout << "sizeof(double): " << sizeof(double) << endl;
+    cout << "sizeof(char): " << sizeof(char) << endl;
+    cout << "sizeof(bool): " << sizeof(bool) << endl;
+
+    int arr[10];
+
+    cout << "sizeof(arr): " << sizeof(arr) << endl;
+    cout << "array elements: " << sizeof(arr) / sizeof(arr[0]) << endl;
 
     return 0;
 }
 ```
 
-**需要理解**：
+##### **实验  2：浮点数精度与二进制表示**
 
-1. int 和 float 在内存中如何存储？
-2. float 和 double 有什么区别？
-3. const 有什么作用？
-4. auto 如何推导变量类型？
-5. sizeof 返回的是什么？
+> **运行**：`g++ -std=c++20 -O2 01_float_precision.cpp -o 01_float_precision && ./01_float_precision`
+
+```cpp
+#include <iostream>
+#include <iomanip>
+#include <limits>
+#include <cstdint>
+#include <cstring>
+
+using namespace std;
+
+int main() {
+
+    // 1. float 和 double 精度
+    float f = 1.0f / 3.0f;
+    double d = 1.0 / 3.0;
+
+    cout << fixed << setprecision(15);
+
+    cout << "float:  " << f << endl;
+    cout << "double: " << d << endl;
+
+    // 2. 浮点数精度范围
+    cout << "\n===== Precision =====" << endl;
+
+    cout << "float epsilon: "
+         << numeric_limits<float>::epsilon() << endl;
+
+    cout << "double epsilon: "
+         << numeric_limits<double>::epsilon() << endl;
+
+    cout << "float max: "
+         << numeric_limits<float>::max() << endl;
+
+    cout << "double max: "
+         << numeric_limits<double>::max() << endl;
+
+    // 3. 浮点数二进制表示
+    float value = 1.0f;
+
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(float));
+
+    cout << "\n===== IEEE754 =====" << endl;
+
+    cout << "float value: " << value << endl;
+
+    cout << "binary: ";
+
+    for (int i = 31; i >= 0; --i) {
+        cout << ((bits >> i) & 1);
+    }
+
+    cout << endl;
+
+    return 0;
+}
+```
+
+**重点理解：**
+
+- `float` 通常采用 IEEE 754 binary32，32 位。
+- `double` 通常采用 IEEE 754 binary64，64 位。
+- 浮点数存在精度损失，不能简单使用 `==` 判断计算结果是否完全相等。
+- `float` 通常具有约 7 位十进制有效数字，`double` 通常具有约 15～16 位。
+- GPU 中 FP32、FP16、BF16 等数据类型与计算精度优化密切相关。
+
+**验收要求：**
+
+- 能解释 float 和 double 的区别。
+- 能解释 `sizeof` 和 `auto`。
+- 能独立使用位运算实现简单的二进制操作。
+- 能解释为什么浮点数计算存在误差。
 
 #### 1.1.2 函数
 
@@ -98,31 +260,146 @@ int main() {
 - 函数重载
 - 默认参数
 
-**代码实验**：
+##### **实验  **1：函数定义、声明与返回值
+
+> **运行**：`g++ -std=c++20 -O2 02_functions.cpp -o 02_functions && ./02_functions`
 
 ```cpp
 #include <iostream>
+
 using namespace std;
 
-// 值传递
+// 1. 函数声明
+int add(int a, int b);
+
+double multiply(double a, double b);
+
+void print_message();
+
+int main() {
+
+    // 2. 调用函数
+    int result = add(10, 20);
+
+    cout << "add = " << result << endl;
+
+    double value = multiply(2.5, 3.0);
+
+    cout << "multiply = " << value << endl;
+
+    print_message();
+
+    return 0;
+}
+
+// 3. 函数定义
 int add(int a, int b) {
     return a + b;
 }
 
+double multiply(double a, double b) {
+    return a * b;
+}
+
+void print_message() {
+    cout << "Hello C++" << endl;
+}
+```
+
+##### **实验  2：值传递与引用传递**
+
+> **运行**：`g++ -std=c++20 -O2 02_parameter.cpp -o 02_parameter && ./02_parameter`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 值传递
+void modify_value(int x) {
+    x = 100;
+}
+
 // 引用传递
-void add_one(int& x) {
-    x += 1;
+void modify_reference(int& x) {
+    x = 200;
+}
+
+// 指针传递
+void modify_pointer(int* x) {
+    if (x != nullptr) {
+        *x = 300;
+    }
+}
+
+// const 引用传递
+void print_value(const int& x) {
+    cout << "value = " << x << endl;
 }
 
 int main() {
+
     int a = 10;
-    int b = 20;
 
-    cout << add(a, b) << endl;
+    modify_value(a);
+    cout << "value: " << a << endl;
 
-    add_one(a);
+    modify_reference(a);
+    cout << "reference: " << a << endl;
 
-    cout << a << endl;
+    modify_pointer(&a);
+    cout << "pointer: " << a << endl;
+
+    print_value(a);
+
+    return 0;
+}
+```
+
+##### **实验  **3：函数重载与默认参数
+
+> **运行**：`g++ -std=c++20 -O2 02_overload.cpp -o 02_overload && ./02_overload`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 1. 函数重载
+int add(int a, int b) {
+    return a + b;
+}
+
+double add(double a, double b) {
+    return a + b;
+}
+
+int add(int a, int b, int c) {
+    return a + b + c;
+}
+
+// 2. 默认参数
+void print_info(
+    const string& name,
+    int age = 18,
+    const string& city = "Chongqing"
+) {
+    cout << name << " "
+         << age << " "
+         << city << endl;
+}
+
+int main() {
+
+    cout << add(10, 20) << endl;
+    cout << add(1.5, 2.5) << endl;
+    cout << add(1, 2, 3) << endl;
+
+    print_info("Tom");
+
+    print_info("Jack", 25);
+
+    print_info("Alice", 30, "Beijing");
 
     return 0;
 }
@@ -150,35 +427,268 @@ CUDA 中经常会传递指针、引用和结构体参数，必须理解参数的
 - 指针的指针
 - `const` 与指针
 
-**代码实验**：
+##### **实验 1：指针基础与内存地址**
+
+> **运行**：`g++ -std=c++17 -O2 03_pointers.cpp -o 03_pointers && ./03_pointers`
 
 ```cpp
 #include <iostream>
+
 using namespace std;
 
 int main() {
+
     int a = 100;
 
-    // 获取变量地址
+    // 1. 指针声明
     int* p = &a;
 
-    cout << "a = " << a << endl;
-    cout << "address = " << p << endl;
+    // 2. 获取地址
+    cout << "a address: " << &a << endl;
+    cout << "p value: " << p << endl;
 
-    // 通过指针修改变量
+    // 3. 解引用
+    cout << "p points to: " << *p << endl;
+
+    // 4. 修改指针指向的对象
     *p = 200;
 
     cout << "a = " << a << endl;
 
-    // 引用
+    // 5. 空指针
+    int* ptr = nullptr;
+
+    if (ptr == nullptr) {
+        cout << "ptr is null" << endl;
+    }
+
+    return 0;
+}
+```
+
+##### **实验 2：指针与数组**
+
+> **运行**：`g++ -std=c++17 -O2 03_pointer_array.cpp -o 03_pointer_array && ./03_pointer_array`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    int arr[5] = {10, 20, 30, 40, 50};
+
+    // 数组首元素地址
+    int* p = arr;
+
+    cout << "array address: " << arr << endl;
+    cout << "pointer address: " << p << endl;
+
+    // 1. 使用数组下标访问
+    for (int i = 0; i < 5; i++) {
+        cout << arr[i] << " ";
+    }
+
+    cout << endl;
+
+    // 2. 使用指针访问
+    for (int i = 0; i < 5; i++) {
+        cout << *(p + i) << " ";
+    }
+
+    cout << endl;
+
+    // 3. 指针运算
+    cout << "p: " << p << endl;
+    cout << "p + 1: " << p + 1 << endl;
+
+    cout << "address difference: "
+         << (p + 1) - p << endl;
+
+    return 0;
+}
+```
+
+##### **实验 3：指针与函数**
+
+> **运行**：`g++ -std=c++17 -O2 03_pointer_function.cpp -o 03_pointer_function && ./03_pointer_function`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 1. 指针作为函数参数
+void modify(int* p) {
+
+    if (p != nullptr) {
+        *p = 100;
+    }
+}
+
+// 2. 返回指针
+int* get_element(int* arr, int index) {
+
+    return &arr[index];
+}
+
+// 3. 函数指针
+int add(int a, int b) {
+    return a + b;
+}
+
+int multiply(int a, int b) {
+    return a * b;
+}
+
+int main() {
+
+    int x = 10;
+
+    modify(&x);
+
+    cout << "x = " << x << endl;
+
+    int arr[3] = {10, 20, 30};
+
+    int* p = get_element(arr, 1);
+
+    cout << "*p = " << *p << endl;
+
+    // 函数指针
+    int (*func)(int, int) = add;
+
+    cout << func(10, 20) << endl;
+
+    func = multiply;
+
+    cout << func(10, 20) << endl;
+
+    return 0;
+}
+```
+
+##### **实验 4：引用与指针的区别**
+
+> **运行**：`g++ -std=c++17 -O2 03_reference.cpp -o 03_reference && ./03_reference`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    int a = 10;
+    int b = 20;
+
+    // 1. 引用必须初始化
     int& ref = a;
-    ref = 300;
+
+    ref = 100;
+
+    cout << "a = " << a << endl;
+
+    // 2. 引用不能重新绑定
+    ref = b;
+
+    cout << "a = " << a << endl;
+    cout << "b = " << b << endl;
+
+    // 这里 ref 仍然引用 a，只是将 b 的值赋给 a。
+
+    // 3. 指针可以改变指向
+    int* p = &a;
+
+    p = &b;
+
+    cout << "*p = " << *p << endl;
+
+    return 0;
+}
+```
+
+##### **实验 5：二级指针**
+
+> **运行**：`g++ -std=c++17 -O2 03_double_pointer.cpp -o 03_double_pointer && ./03_double_pointer`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    int a = 100;
+
+    // 一级指针
+    int* p = &a;
+
+    // 二级指针
+    int** pp = &p;
+
+    cout << "a = " << a << endl;
+
+    cout << "*p = " << *p << endl;
+
+    cout << "**pp = " << **pp << endl;
+
+    // 通过二级指针修改数据
+    **pp = 200;
 
     cout << "a = " << a << endl;
 
     return 0;
 }
 ```
+
+##### **实验 6：const 与指针**
+
+> **运行**：`g++ -std=c++17 -O2 03_const_pointer.cpp -o 03_const_pointer && ./03_const_pointer`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    int a = 10;
+    int b = 20;
+
+    // 1. 指向常量的指针
+    const int* p1 = &a;
+
+    // *p1 = 100; // 错误
+    p1 = &b;      // 正确
+
+    // 2. 常量指针
+    int* const p2 = &a;
+
+    *p2 = 100;    // 正确
+    // p2 = &b;   // 错误
+
+    // 3. 指向常量的常量指针
+    const int* const p3 = &a;
+
+    // *p3 = 200; // 错误
+    // p3 = &b;   // 错误
+
+    // 4. 普通指针
+    int* p4 = &a;
+
+    *p4 = 300;
+    p4 = &b;
+
+    cout << "a = " << a << endl;
+    cout << "b = " << b << endl;
+
+    return 0;
+}
+```
+
+
 
 **必须理解**：
 
@@ -215,22 +725,270 @@ __global__ void add(
 - 数组内存连续性
 - 下标访问与指针访问
 
-**代码实验**：
+##### **实验 1：一维数组**
+
+> **运行**：`g++ -std=c++20 -O2 04_array_1d.cpp -o 04_array_1d && ./04_array_1d`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    // 1. 数组定义
+    int arr1[5];
+
+    // 2. 数组初始化
+    int arr2[5] = {10, 20, 30, 40, 50};
+
+    // 自动推导数组大小
+    int arr3[] = {1, 2, 3, 4, 5};
+
+    // 3. 数组遍历
+    cout << "===== Array Index =====" << endl;
+
+    for (int i = 0; i < 5; i++) {
+        cout << arr2[i] << " ";
+    }
+
+    cout << endl;
+
+    // 4. 范围 for 遍历
+    for (int value : arr3) {
+        cout << value << " ";
+    }
+
+    cout << endl;
+
+    // 5. 数组大小
+    int size = sizeof(arr2) / sizeof(arr2[0]);
+
+    cout << "array size: " << size << endl;
+
+    // 6. 数组内存地址
+    cout << "array address: " << arr2 << endl;
+    cout << "first element: " << &arr2[0] << endl;
+    cout << "second element: " << &arr2[1] << endl;
+
+    return 0;
+}
+```
+
+##### **实验 2：二维数组**
+
+> **运行**：`g++ -std=c++20 -O2 04_array_2d.cpp -o 04_array_2d && ./04_array_2d`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    // 1. 二维数组定义
+    int matrix[3][4] = {
+        {1, 2, 3, 4},
+        {5, 6, 7, 8},
+        {9, 10, 11, 12}
+    };
+
+    // 2. 二维数组遍历
+    for (int i = 0; i < 3; i++) {
+
+        for (int j = 0; j < 4; j++) {
+
+            cout << matrix[i][j] << "\t";
+        }
+
+        cout << endl;
+    }
+
+    // 3. 二维数组内存连续性
+    cout << "\n===== Memory Layout =====" << endl;
+
+    cout << "matrix: " << matrix << endl;
+
+    cout << "&matrix[0][0]: "
+         << &matrix[0][0] << endl;
+
+    cout << "&matrix[0][1]: "
+         << &matrix[0][1] << endl;
+
+    cout << "&matrix[1][0]: "
+         << &matrix[1][0] << endl;
+
+    // 4. 二维数组总大小
+    cout << "sizeof(matrix): "
+         << sizeof(matrix) << endl;
+
+    return 0;
+}
+```
+
+##### **实验 3：数组指针**
+
+> **运行**：`g++ -std=c++20 -O2 04_array_pointer.cpp -o 04_array_pointer && ./04_array_pointer`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+int main() {
+
+    int arr[5] = {10, 20, 30, 40, 50};
+
+    // 1. 普通指针
+    int* p = arr;
+
+    // 2. 指向整个数组的指针
+    int (*array_ptr)[5] = &arr;
+
+    // 3. 普通指针访问
+    cout << "===== Normal Pointer =====" << endl;
+
+    for (int i = 0; i < 5; i++) {
+        cout << p[i] << " ";
+    }
+
+    cout << endl;
+
+    // 4. 数组指针访问
+    cout << "===== Array Pointer =====" << endl;
+
+    for (int i = 0; i < 5; i++) {
+        cout << (*array_ptr)[i] << " ";
+    }
+
+    cout << endl;
+
+    // 5. 指针类型大小
+    cout << "sizeof(p): " << sizeof(p) << endl;
+    cout << "sizeof(array_ptr): "
+         << sizeof(array_ptr) << endl;
+
+    return 0;
+}
+```
+
+##### **实验 4：std::vector**
+
+> **运行**：`g++ -std=c++20 -O2 04_vector.cpp -o 04_vector && ./04_vector`
 
 ```cpp
 #include <iostream>
 #include <vector>
+
 using namespace std;
 
 int main() {
+
+    // 1. 创建 vector
     vector<float> data = {1, 2, 3, 4, 5};
 
-    // 获取底层连续内存地址
+    // 2. 获取大小和容量
+    cout << "size: " << data.size() << endl;
+    cout << "capacity: " << data.capacity() << endl;
+
+    // 3. 添加元素
+    data.push_back(6);
+    data.emplace_back(7);
+
+    // 4. 删除最后一个元素
+    data.pop_back();
+
+    // 5. 下标访问
+    cout << "data[0]: " << data[0] << endl;
+
+    // 6. 安全下标访问
+    cout << "data.at(1): " << data.at(1) << endl;
+
+    // 7. 首尾元素
+    cout << "front: " << data.front() << endl;
+    cout << "back: " << data.back() << endl;
+
+    // 8. 遍历 vector
+    cout << "\n===== Range For =====" << endl;
+
+    for (float value : data) {
+        cout << value << " ";
+    }
+
+    cout << endl;
+
+    // 9. 迭代器遍历
+    cout << "\n===== Iterator =====" << endl;
+
+    for (auto it = data.begin(); it != data.end(); ++it) {
+        cout << *it << " ";
+    }
+
+    cout << endl;
+
+    // 10. reserve 预分配容量
+    data.reserve(100);
+
+    cout << "capacity after reserve: "
+         << data.capacity() << endl;
+
+    // 11. resize 修改元素数量
+    data.resize(10, 0.0f);
+
+    cout << "size after resize: "
+         << data.size() << endl;
+
+    return 0;
+}
+```
+
+##### **实验 5：vector 连续内存与指针访问**
+
+> **运行**：`g++ -std=c++20 -O2 04_vector_memory.cpp -o 04_vector_memory && ./04_vector_memory`
+
+```cpp
+#include <iostream>
+#include <vector>
+
+using namespace std;
+
+int main() {
+
+    vector<float> data = {1, 2, 3, 4, 5};
+
+    // 1. 获取底层连续内存地址
     float* ptr = data.data();
 
+    // 2. 验证连续内存
     for (int i = 0; i < data.size(); i++) {
-        cout << ptr[i] << endl;
+
+        cout << "index: " << i
+             << " value: " << data[i]
+             << " address: " << &data[i]
+             << endl;
     }
+
+    // 3. 使用指针访问
+    cout << "\n===== Pointer Access =====" << endl;
+
+    for (int i = 0; i < data.size(); i++) {
+        cout << ptr[i] << " ";
+    }
+
+    cout << endl;
+
+    // 4. 修改底层数据
+    ptr[0] = 100;
+
+    cout << "data[0]: " << data[0] << endl;
+
+    // 5. 预留空间
+    data.reserve(100);
+
+    // 重新获取指针
+    ptr = data.data();
+
+    cout << "new data address: " << ptr << endl;
 
     return 0;
 }
@@ -252,36 +1010,406 @@ int main() {
 - RAII
 - 智能指针
 
-**代码实验**：
+##### **实验 1：new、delete、new[]、delete[]**
+
+> **运行**：`g++ -std=c++20 -O2 05_new_delete.cpp -o 05_new_delete && ./05_new_delete`
 
 ```cpp
 #include <iostream>
+
 using namespace std;
 
 int main() {
-    // 动态分配一个整数
+
+    // 1. 动态分配单个整数
     int* p = new int(100);
 
-    cout << *p << endl;
+    cout << "*p = " << *p << endl;
 
     delete p;
 
-    // 动态分配数组
+    p = nullptr;
+
+    // 2. 动态分配数组
     int* arr = new int[5];
 
     for (int i = 0; i < 5; i++) {
         arr[i] = i * 10;
     }
 
+    // 3. 遍历数组
     for (int i = 0; i < 5; i++) {
-        cout << arr[i] << endl;
+        cout << arr[i] << " ";
     }
 
+    cout << endl;
+
+    // 4. 释放数组
     delete[] arr;
+
+    arr = nullptr;
 
     return 0;
 }
 ```
+
+##### **实验 2：malloc 和 free**
+
+> **运行**：`g++ -std=c++20 -O2 05_malloc_free.cpp -o 05_malloc_free && ./05_malloc_free`
+
+```cpp
+#include <iostream>
+#include <cstdlib>
+
+using namespace std;
+
+int main() {
+
+    // 1. 分配单个整数
+    int* p = static_cast<int*>(malloc(sizeof(int)));
+
+    if (p == nullptr) {
+        return 1;
+    }
+
+    *p = 100;
+
+    cout << "*p = " << *p << endl;
+
+    free(p);
+
+    p = nullptr;
+
+    // 2. 分配数组
+    int N = 5;
+
+    float* arr = static_cast<float*>(
+        malloc(N * sizeof(float))
+    );
+
+    if (arr == nullptr) {
+        return 1;
+    }
+
+    // 3. 初始化
+    for (int i = 0; i < N; i++) {
+        arr[i] = static_cast<float>(i);
+    }
+
+    // 4. 使用
+    for (int i = 0; i < N; i++) {
+        cout << arr[i] << " ";
+    }
+
+    cout << endl;
+
+    // 5. 释放
+    free(arr);
+
+    return 0;
+}
+```
+
+##### **实验 3：栈内存和堆内存**
+
+> **运行**：`g++ -std=c++20 -O2 05_stack_heap.cpp -o 05_stack_heap && ./05_stack_heap
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 全局变量
+int global_value = 100;
+
+void test() {
+
+    // 局部变量，自动存储期
+    int stack_value = 200;
+
+    // 动态分配
+    int* heap_value = new int(300);
+
+    cout << "global: " << global_value << endl;
+
+    cout << "stack: " << stack_value << endl;
+
+    cout << "heap: " << *heap_value << endl;
+
+    delete heap_value;
+}
+
+int main() {
+
+    test();
+
+    return 0;
+}
+```
+
+##### **实验 4：内存泄漏与资源释放**
+
+> **运行**：`g++ -std=c++20 -O2 05_memory_leak.cpp -o 05_memory_leak && ./05_memory_leak
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 错误示例：内存泄漏
+void memory_leak() {
+
+    int* p = new int[1000];
+
+    p[0] = 100;
+
+    // 函数返回，丢失指针
+    // 分配的内存无法正常释放
+}
+
+// 正确示例
+void memory_release() {
+
+    int* p = new int[1000];
+
+    p[0] = 100;
+
+    delete[] p;
+
+    p = nullptr;
+}
+
+int main() {
+
+    memory_leak();
+
+    memory_release();
+
+    return 0;
+}
+```
+
+##### **实验 5：RAII**
+
+> **运行**：`g++ -std=c++20 -O2 05_raii.cpp -o 05_raii && ./05_raii`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+class Buffer {
+
+private:
+    int* data;
+    int size;
+
+public:
+
+    // 构造函数：获取资源
+    Buffer(int n) : size(n) {
+
+        data = new int[size];
+
+        cout << "Buffer allocated" << endl;
+    }
+
+    // 析构函数：释放资源
+    ~Buffer() {
+
+        delete[] data;
+
+        cout << "Buffer released" << endl;
+    }
+
+    // 访问数据
+    int* get_data() {
+        return data;
+    }
+
+    int get_size() const {
+        return size;
+    }
+};
+
+int main() {
+
+    {
+        Buffer buffer(100);
+
+        buffer.get_data()[0] = 100;
+
+        cout << buffer.get_data()[0] << endl;
+
+    } // 离开作用域，自动调用析构函数
+
+    return 0;
+}
+```
+
+##### **实验 6：智能指针**
+
+> **运行**：`g++ -std=c++20 -O2 05_smart_pointer.cpp -o 05_smart_pointer && ./05_smart_pointer`
+
+```cpp
+#include <iostream>
+#include <memory>
+
+using namespace std;
+
+class Tensor {
+public:
+
+    Tensor() {
+        cout << "Tensor created" << endl;
+    }
+
+    ~Tensor() {
+        cout << "Tensor destroyed" << endl;
+    }
+
+    void info() {
+        cout << "Tensor info" << endl;
+    }
+};
+
+int main() {
+
+    // 1. unique_ptr：独占所有权
+    unique_ptr<Tensor> p1 =
+        make_unique<Tensor>();
+
+    p1->info();
+
+    // 所有权转移
+    unique_ptr<Tensor> p2 = move(p1);
+
+    cout << "p1 is null: " << (p1 == nullptr) << endl;
+
+    // 2. shared_ptr：共享所有权
+    shared_ptr<Tensor> s1 =
+        make_shared<Tensor>();
+
+    {
+        shared_ptr<Tensor> s2 = s1;
+
+        cout << "use_count: "
+             << s1.use_count() << endl;
+
+    }
+
+    cout << "use_count: "
+         << s1.use_count() << endl;
+
+    // 3. weak_ptr：弱引用
+    weak_ptr<Tensor> w1 = s1;
+
+    if (auto locked = w1.lock()) {
+        locked->info();
+    }
+
+    cout << "shared count: "
+         << s1.use_count() << endl;
+
+    return 0;
+}
+```
+
+##### **实验 7：理解 CPU 内存与 CUDA GPU 内存**
+
+> **运行**：`nvcc -std=c++17 05_memory_compare.cu -o memory_compare`
+
+```cpp
+#include <iostream>
+#include <cuda_runtime.h>
+
+using namespace std;
+
+int main() {
+
+    int N = 10;
+
+    size_t bytes = N * sizeof(float);
+
+    // 1. CPU 内存
+    float* h_data = new float[N];
+
+    for (int i = 0; i < N; i++) {
+        h_data[i] = static_cast<float>(i);
+    }
+
+    // 2. GPU 设备内存
+    float* d_data = nullptr;
+
+    cudaError_t err = cudaMalloc(
+        reinterpret_cast<void**>(&d_data),
+        bytes
+    );
+
+    if (err != cudaSuccess) {
+        cerr << cudaGetErrorString(err) << endl;
+
+        delete[] h_data;
+
+        return 1;
+    }
+
+    // 3. CPU -> GPU 数据传输
+    err = cudaMemcpy(
+        d_data,
+        h_data,
+        bytes,
+        cudaMemcpyHostToDevice
+    );
+
+    if (err != cudaSuccess) {
+        cerr << cudaGetErrorString(err) << endl;
+
+        cudaFree(d_data);
+        delete[] h_data;
+
+        return 1;
+    }
+
+    // 4. GPU -> CPU 数据传输
+    float* h_result = new float[N];
+
+    err = cudaMemcpy(
+        h_result,
+        d_data,
+        bytes,
+        cudaMemcpyDeviceToHost
+    );
+
+    if (err != cudaSuccess) {
+        cerr << cudaGetErrorString(err) << endl;
+
+        delete[] h_result;
+        cudaFree(d_data);
+        delete[] h_data;
+
+        return 1;
+    }
+
+    // 5. 输出结果
+    for (int i = 0; i < N; i++) {
+        cout << h_result[i] << " ";
+    }
+
+    cout << endl;
+
+    // 6. 释放资源
+    delete[] h_result;
+
+    cudaFree(d_data);
+
+    delete[] h_data;
+
+    return 0;
+}
+```
+
+
 
 **这里需要特别区分**：
 
@@ -303,36 +1431,369 @@ int main() {
 - 成员函数
 - 对象生命周期
 
-**代码实验**：
+##### **实验 1：struct 和 class**
+
+> **运行**：`g++ -std=c++20 -O2 06_struct_class.cpp -o 06_struct_class && ./06_struct_class`
 
 ```cpp
 #include <iostream>
+
 using namespace std;
 
-struct Tensor {
+// 1. struct
+struct TensorInfo {
+
     int rows;
     int cols;
-    float* data;
+
+    void print() {
+
+        cout << rows << " x "
+             << cols << endl;
+    }
 };
 
+// 2. class
 class Matrix {
-public:
+
+private:
+
     int rows;
     int cols;
 
-    Matrix(int r, int c) {
+public:
+
+    void set_shape(int r, int c) {
+
         rows = r;
         cols = c;
     }
 
     void info() {
+
+        cout << rows << " x "
+             << cols << endl;
+    }
+};
+
+int main() {
+
+    // struct 默认 public
+    TensorInfo tensor;
+
+    tensor.rows = 128;
+    tensor.cols = 256;
+
+    tensor.print();
+
+    // class 默认 private
+    Matrix matrix;
+
+    matrix.set_shape(128, 256);
+
+    matrix.info();
+
+    return 0;
+}
+```
+
+##### **实验 2：构造函数和析构函数**
+
+> **运行**：`g++ -std=c++20 -O2 06_constructor.cpp -o 06_constructor && ./06_constructor`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+class Tensor {
+
+public:
+
+    int rows;
+    int cols;
+
+    // 默认构造函数
+    Tensor() {
+
+        rows = 0;
+        cols = 0;
+
+        cout << "Default constructor" << endl;
+    }
+
+    // 带参数构造函数
+    Tensor(int r, int c) {
+
+        rows = r;
+        cols = c;
+
+        cout << "Parameterized constructor" << endl;
+    }
+
+    // 初始化列表
+    Tensor(int r, int c, float value)
+        : rows(r), cols(c) {
+
+        cout << "Initializer list constructor" << endl;
+    }
+
+    // 析构函数
+    ~Tensor() {
+
+        cout << "Destructor: "
+             << rows << " x " << cols << endl;
+    }
+
+    void info() {
+
         cout << rows << " x " << cols << endl;
     }
 };
 
 int main() {
-    Matrix m(128, 256);
-    m.info();
+
+    {
+        Tensor t1;
+
+        Tensor t2(128, 256);
+
+        Tensor t3(512, 512, 0.0f);
+
+        t1.info();
+        t2.info();
+        t3.info();
+
+    } // 三个对象在离开作用域时析构
+
+    return 0;
+}
+```
+
+##### **实验 3：成员变量和成员函数**
+
+> **运行**：`g++ -std=c++20 -O2 06_member.cpp -o 06_member && ./06_member`
+
+```cpp
+#include <iostream>
+#include <vector>
+
+using namespace std;
+
+class Matrix {
+
+private:
+
+    int rows;
+    int cols;
+
+    vector<float> data;
+
+public:
+
+    Matrix(int r, int c)
+        : rows(r), cols(c), data(r * c, 0.0f) {}
+
+    // 设置元素
+    void set(int row, int col, float value) {
+
+        data[row * cols + col] = value;
+    }
+
+    // 获取元素
+    float get(int row, int col) const {
+
+        return data[row * cols + col];
+    }
+
+    // 打印矩阵
+    void print() const {
+
+        for (int i = 0; i < rows; i++) {
+
+            for (int j = 0; j < cols; j++) {
+
+                cout << get(i, j) << "\t";
+            }
+
+            cout << endl;
+        }
+    }
+};
+
+int main() {
+
+    Matrix matrix(2, 3);
+
+    matrix.set(0, 0, 1.0f);
+    matrix.set(0, 1, 2.0f);
+    matrix.set(0, 2, 3.0f);
+
+    matrix.set(1, 0, 4.0f);
+    matrix.set(1, 1, 5.0f);
+    matrix.set(1, 2, 6.0f);
+
+    matrix.print();
+
+    return 0;
+}
+```
+
+##### **实验 4：对象生命周期**
+
+> **运行**：`g++ -std=c++20 -O2 06_lifecycle.cpp -o 06_lifecycle && ./06_lifecycle`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+class Resource {
+
+private:
+    int id;
+
+public:
+
+    Resource(int value) : id(value) {
+
+        cout << "Create Resource "
+             << id << endl;
+    }
+
+    ~Resource() {
+
+        cout << "Destroy Resource "
+             << id << endl;
+    }
+};
+
+void test_function() {
+
+    Resource r2(2);
+
+    cout << "Inside function" << endl;
+}
+
+int main() {
+
+    cout << "Main start" << endl;
+
+    Resource r1(1);
+
+    {
+        Resource r3(3);
+
+        cout << "Inside block" << endl;
+    }
+
+    cout << "After block" << endl;
+
+    test_function();
+
+    cout << "Main end" << endl;
+
+    return 0;
+}
+```
+
+##### **实验 5：模拟 PyTorch Tensor 的基本结构**
+
+> **运行**：`g++ -std=c++20 -O2 06_tensor.cpp -o 06_tensor  && ./06_tensor`
+
+```cpp
+#include <iostream>
+#include <vector>
+#include <numeric>
+
+using namespace std;
+
+class Tensor {
+
+private:
+
+    // Shape
+    vector<int> shape;
+
+    // Stride
+    vector<int> stride;
+
+    // Data Pointer
+    float* data;
+
+    // Data Type
+    string dtype;
+
+    int numel;
+
+public:
+
+    Tensor(vector<int> s)
+        : shape(s), dtype("float32"), data(nullptr) {
+
+        // 计算元素总数
+        numel = 1;
+
+        for (int dim : shape) {
+            numel *= dim;
+        }
+
+        // 计算连续内存的 stride
+        stride.resize(shape.size());
+
+        int current_stride = 1;
+
+        for (int i = shape.size() - 1; i >= 0; i--) {
+
+            stride[i] = current_stride;
+
+            current_stride *= shape[i];
+        }
+
+        // 分配数据
+        data = new float[numel]();
+
+    }
+
+    ~Tensor() {
+
+        delete[] data;
+    }
+
+    float* data_ptr() {
+
+        return data;
+    }
+
+    void info() const {
+
+        cout << "dtype: " << dtype << endl;
+
+        cout << "shape: ";
+
+        for (int dim : shape) {
+            cout << dim << " ";
+        }
+
+        cout << endl;
+
+        cout << "stride: ";
+
+        for (int s : stride) {
+            cout << s << " ";
+        }
+
+        cout << endl;
+
+        cout << "numel: " << numel << endl;
+    }
+};
+
+int main() {
+
+    Tensor tensor({2, 3, 4});
+
+    tensor.info();
 
     return 0;
 }
@@ -357,20 +1818,294 @@ int main() {
 - 类型推导
 - 模板实例化
 
-**代码实验**：
+##### **实验 **1：函数模板**
+
+> **运行**：`g++ -std=c++20 -O2 07_function_template.cpp -o 07_function_template && ./07_function_template`
 
 ```cpp
 #include <iostream>
+
 using namespace std;
 
+// 1. 函数模板
 template <typename T>
 T add(T a, T b) {
+
     return a + b;
 }
 
+// 2. 多类型参数模板
+template <typename T1, typename T2>
+auto multiply(T1 a, T2 b) {
+
+    return a * b;
+}
+
 int main() {
+
+    // 3. 显式指定类型
     cout << add<int>(10, 20) << endl;
+
     cout << add<float>(1.5f, 2.5f) << endl;
+
+    // 4. 自动推导类型
+    cout << add(10, 20) << endl;
+
+    cout << add(1.5f, 2.5f) << endl;
+
+    // 5. 多类型参数
+    cout << multiply(10, 2.5) << endl;
+
+    return 0;
+}
+```
+
+##### **实验 2：类模板**
+
+> **运行**：`g++ -std=c++20 -O2 07_class_template.cpp -o 07_class_template && ./07_class_template`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+template <typename T>
+class Tensor {
+
+private:
+
+    T value;
+
+public:
+
+    Tensor(T v) : value(v) {}
+
+    void set(T v) {
+
+        value = v;
+    }
+
+    T get() const {
+
+        return value;
+    }
+
+    void info() const {
+
+        cout << "value: " << value << endl;
+    }
+};
+
+int main() {
+
+    Tensor<int> t1(100);
+
+    Tensor<float> t2(3.14f);
+
+    Tensor<double> t3(3.1415926);
+
+    t1.info();
+
+    t2.info();
+
+    t3.info();
+
+    return 0;
+}
+```
+
+##### **实验 **3：模板参数
+
+> **运行**：`g++ -std=c++20 -O2 07_template_parameters.cpp -o 07_template_parameters && ./07_template_parameters`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+// 1. 类型模板参数
+template <typename T>
+void print(T value) {
+
+    cout << value << endl;
+}
+
+// 2. 非类型模板参数
+template <typename T, int N>
+class Array {
+
+private:
+
+    T data[N];
+
+public:
+
+    void set(int index, T value) {
+
+        if (index >= 0 && index < N) {
+            data[index] = value;
+        }
+    }
+
+    T get(int index) const {
+
+        return data[index];
+    }
+
+    int size() const {
+
+        return N;
+    }
+};
+
+// 3. 多个类型参数
+template <typename T1, typename T2>
+class Pair {
+
+public:
+
+    T1 first;
+    T2 second;
+
+    Pair(T1 a, T2 b)
+        : first(a), second(b) {}
+};
+
+int main() {
+
+    print(100);
+
+    print(3.14f);
+
+    Array<float, 4> arr;
+
+    arr.set(0, 1.0f);
+    arr.set(1, 2.0f);
+
+    cout << arr.get(0) << endl;
+
+    cout << "size: " << arr.size() << endl;
+
+    Pair<int, float> p(10, 3.14f);
+
+    cout << p.first << endl;
+
+    cout << p.second << endl;
+
+    return 0;
+}
+```
+
+##### **实验 4：模板实例化**
+
+> **运行**：`g++ -std=c++20 -O2 07_template_instantiation.cpp -o 07_template_instantiation && ./07_template_instantiation`
+
+```cpp
+#include <iostream>
+
+using namespace std;
+
+template <typename T>
+T square(T x) {
+
+    return x * x;
+}
+
+// 显式实例化
+template int square<int>(int);
+
+template float square<float>(float);
+
+int main() {
+
+    // 使用已经显式实例化的模板
+    cout << square<int>(10) << endl;
+
+    cout << square<float>(2.5f) << endl;
+
+    // 隐式实例化
+    cout << square<double>(3.0) << endl;
+
+    return 0;
+}
+```
+
+##### **实验 **5：模拟 CUDA Kernel 的模板思想
+
+> **运行**：`g++ -std=c++20 -O2 07_template_kernel.cpp -o 07_template_kernel && ./07_template_kernel`
+
+```cpp
+#include <iostream>
+#include <vector>
+
+using namespace std;
+
+// 模拟不同数据类型的通用向量加法
+template <typename T>
+void vector_add(
+    const T* A,
+    const T* B,
+    T* C,
+    int N
+) {
+
+    for (int i = 0; i < N; i++) {
+
+        C[i] = A[i] + B[i];
+    }
+}
+
+// 使用编译期常量控制处理块大小
+template <typename T, int BLOCK_SIZE>
+void vector_add_block(
+    const T* A,
+    const T* B,
+    T* C,
+    int N
+) {
+
+    for (int block = 0; block < N; block += BLOCK_SIZE) {
+
+        for (int thread = 0; thread < BLOCK_SIZE; thread++) {
+
+            int idx = block + thread;
+
+            if (idx < N) {
+                C[idx] = A[idx] + B[idx];
+            }
+        }
+    }
+}
+
+int main() {
+
+    const int N = 10;
+
+    vector<float> A(N, 1.0f);
+    vector<float> B(N, 2.0f);
+    vector<float> C(N, 0.0f);
+
+    // 1. 普通模板
+    vector_add<float>(
+        A.data(),
+        B.data(),
+        C.data(),
+        N
+    );
+
+    // 2. 指定编译期 BLOCK_SIZE
+    vector_add_block<float, 4>(
+        A.data(),
+        B.data(),
+        C.data(),
+        N
+    );
+
+    for (float value : C) {
+        cout << value << " ";
+    }
+
+    cout << endl;
 
     return 0;
 }
@@ -401,15 +2136,127 @@ CUTLASS 就大量使用 C++ 模板技术。
 - CMake
 - NVCC
 
-**建议建立以下项目**：
+##### **实验 1：头文件和源文件拆分**
 
-```text
-cpp_project/
-├── CMakeLists.txt
+**项目结构：**
+
+```
+08_build/
 ├── main.cpp
 ├── math.h
 └── math.cpp
 ```
+
+**文件：math.h**
+
+```c++
+#ifndef MATH_H
+#define MATH_H
+
+// 函数声明
+int add(int a, int b);
+
+int subtract(int a, int b);
+
+float multiply(float a, float b);
+
+#endif
+```
+
+**文件：math.cpp**
+
+```cpp
+#include "math.h"
+
+// 函数定义
+int add(int a, int b) {
+
+    return a + b;
+}
+
+int subtract(int a, int b) {
+
+    return a - b;
+}
+
+float multiply(float a, float b) {
+
+    return a * b;
+}
+```
+
+**文件：main.cpp**
+
+```cpp
+#include <iostream>
+
+#include "math.h"
+
+using namespace std;
+
+int main() {
+
+    cout << add(10, 20) << endl;
+
+    cout << subtract(20, 10) << endl;
+
+    cout << multiply(2.5f, 3.0f) << endl;
+
+    return 0;
+}
+```
+
+**编译：**
+
+```bash
+g++ -std=c++17 -c main.cpp -o main.o
+
+g++ -std=c++17 -c math.cpp -o math.o
+
+g++ main.o math.o -o app
+
+./app
+```
+
+##### **实验 2：理解预处理、编译、汇编和链接**
+
+**1. 预处理**
+
+```
+g++ -std=c++17 -E main.cpp -o main.i
+```
+
+观察：
+
+```
+head -n 30 main.i
+```
+
+理解 `#include`、宏展开等预处理行为。
+
+**2. 编译**
+
+```
+g++ -std=c++17 -S main.cpp -o main.s
+```
+
+生成汇编代码。
+
+**3. 汇编**
+
+```
+g++ -std=c++17 -c main.cpp -o main.o
+```
+
+生成目标文件。
+
+**4. 链接**
+
+```
+g++ main.o math.o -o app
+```
+
+生成可执行文件。
 
 **理解完整编译过程**：
 
@@ -435,6 +2282,300 @@ main.cpp
 可执行文件
 ```
 
+
+
+##### **实验 3：静态库**
+
+**目标：** 学会将 C++ 功能封装成静态库。
+
+**项目结构：**
+
+```
+08_build/
+├── static_lib/
+│   ├── math.h
+│   └── math.cpp
+└── main.cpp
+```
+
+**首先编译目标文件：**
+
+```
+g++ -c static_lib/math.cpp -o math.o
+```
+
+**创建静态库：**
+
+```
+ar rcs libmath.a math.o
+```
+
+**编译主程序并链接：**
+
+```
+g++ main.cpp -I static_lib \
+    -L . -lmath -o app
+```
+
+**运行：**
+
+```
+./app
+```
+
+**重点理解：**
+
+- 静态库在链接时将需要的目标代码纳入最终程序。
+- Linux 下常见静态库后缀是 `.a`。
+- `-L` 指定库搜索路径。
+- `-lmath` 表示链接 `libmath` 库。
+- `-I` 指定头文件搜索路径。
+
+##### **实验 4：动态库**
+
+**目标：** 理解动态库的生成和运行时加载。
+
+**Linux 下操作：**
+
+```
+g++ -fPIC -shared math.cpp -o libmath.so
+```
+
+**编译主程序：**
+
+```
+g++ main.cpp -L . -lmath -o app
+```
+
+**运行：**
+
+```
+LD_LIBRARY_PATH=. ./app
+```
+
+**查看动态库依赖：**
+
+```
+ldd app
+```
+
+**重点理解：**
+
+- `-fPIC`：生成位置无关代码。
+- `-shared`：生成共享库。
+- `.so`：Linux 常见动态库格式。
+- 动态库通常在程序运行时由动态链接器加载。
+
+Windows 下对应的常见格式为 `.dll`，静态库常见格式为 `.lib`。
+
+##### **实验 5：CMake 项目构建**
+
+**项目结构：**
+
+```
+08_build/
+├── CMakeLists.txt
+├── main.cpp
+├── math.h
+└── math.cpp
+```
+
+**文件：CMakeLists.txt**
+
+```
+cmake_minimum_required(VERSION 3.18)
+
+project(CppBuildDemo LANGUAGES CXX)
+
+# 指定 C++ 标准
+set(CMAKE_CXX_STANDARD 17)
+
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 创建静态库
+add_library(math_lib STATIC
+    math.cpp
+)
+
+# 设置头文件目录
+target_include_directories(math_lib
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# 创建可执行文件
+add_executable(app
+    main.cpp
+)
+
+# 链接静态库
+target_link_libraries(app
+    PRIVATE
+    math_lib
+)
+```
+
+**构建：**
+
+```
+cmake -S . -B build
+
+cmake --build build -j
+```
+
+**运行：**
+
+```
+./build/app
+```
+
+Windows 使用 Visual Studio 生成器时，可执行文件可能位于：
+
+```
+build/Debug/app.exe
+```
+
+
+
+##### **实验 6：NVCC 编译 CUDA 程序**
+
+**文件：** `08_cuda_build.cu`
+
+```c++
+#include <iostream>
+#include <cuda_runtime.h>
+
+using namespace std;
+
+// GPU Kernel
+__global__ void vector_add(
+    const float* A,
+    const float* B,
+    float* C,
+    int N
+) {
+
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (idx < N) {
+        C[idx] = A[idx] + B[idx];
+    }
+}
+
+int main() {
+
+    const int N = 1024;
+
+    size_t bytes = N * sizeof(float);
+
+    float *h_A = new float[N];
+    float *h_B = new float[N];
+    float *h_C = new float[N];
+
+    for (int i = 0; i < N; i++) {
+        h_A[i] = 1.0f;
+        h_B[i] = 2.0f;
+    }
+
+    float *d_A, *d_B, *d_C;
+
+    cudaMalloc(&d_A, bytes);
+    cudaMalloc(&d_B, bytes);
+    cudaMalloc(&d_C, bytes);
+
+    cudaMemcpy(d_A, h_A, bytes, cudaMemcpyHostToDevice);
+    cudaMemcpy(d_B, h_B, bytes, cudaMemcpyHostToDevice);
+
+    vector_add<<<(N + 255) / 256, 256>>>(
+        d_A, d_B, d_C, N
+    );
+
+    cudaError_t err = cudaGetLastError();
+
+    if (err != cudaSuccess) {
+        cerr << cudaGetErrorString(err) << endl;
+    }
+
+    cudaDeviceSynchronize();
+
+    cudaMemcpy(h_C, d_C, bytes, cudaMemcpyDeviceToHost);
+
+    cout << "C[0] = " << h_C[0] << endl;
+
+    cudaFree(d_A);
+    cudaFree(d_B);
+    cudaFree(d_C);
+
+    delete[] h_A;
+    delete[] h_B;
+    delete[] h_C;
+
+    return 0;
+}
+```
+
+**编译：**
+
+```
+nvcc -std=c++17 08_cuda_build.cu -o cuda_app
+```
+
+**运行：**
+
+```
+./cuda_app
+```
+
+**重点理解：**
+
+| 编译工具 | 作用              |
+| -------- | ----------------- |
+| g++      | 编译 C++ 程序     |
+| nvcc     | CUDA 编译驱动程序 |
+| CMake    | 项目构建系统      |
+| ar       | 创建静态库        |
+| ld       | 链接器            |
+
+##### **实验 7：CMake 构建 CUDA 项目**
+
+**文件：** `08_build/CMakeLists.txt`
+
+```
+cmake_minimum_required(VERSION 3.24)
+
+project(CudaBuildDemo LANGUAGES CXX CUDA)
+
+set(CMAKE_CXX_STANDARD 17)
+
+set(CMAKE_CUDA_STANDARD 17)
+
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+# 替换为实际 GPU 支持的计算能力
+set(CMAKE_CUDA_ARCHITECTURES 75)
+
+add_executable(cuda_app
+    main.cu
+)
+
+target_link_libraries(cuda_app
+    PRIVATE
+    cudart
+)
+```
+
+这里的 `75` 仅作为示例，需要根据实际 NVIDIA GPU 的 Compute Capability 修改。
+
+**构建：**
+
+```
+cmake -S . -B build
+
+cmake --build build -j
+```
+
 #### 1.1.9 并发编程基础
 
 **学习内容**：
@@ -447,36 +2588,383 @@ main.cpp
 - Deadlock
 - `std::join`
 
-**代码实验**：
+
+
+**实验 1：std::thread 创建线程**
+
+> **运行**：`g++ -std=c++20 -O2 -pthread 09_thread_basic.cpp -o 09_thread_basic && ./09_thread_basic`
 
 ```cpp
 #include <iostream>
 #include <thread>
-#include <atomic>
+
 using namespace std;
 
-atomic<int> counter(0);
+// 线程执行函数
+void worker(int id) {
 
-void worker() {
-    for (int i = 0; i < 10000; i++) {
-        counter.fetch_add(1);
+    for (int i = 0; i < 5; i++) {
+
+        cout << "Thread "
+             << id
+             << " iteration "
+             << i
+             << endl;
     }
 }
 
 int main() {
-    thread t1(worker);
-    thread t2(worker);
 
+    // 1. 创建线程
+    thread t1(worker, 1);
+
+    thread t2(worker, 2);
+
+    // 2. 等待线程执行完成
     t1.join();
+
     t2.join();
 
-    cout << counter << endl;
+    cout << "All threads finished" << endl;
 
     return 0;
 }
 ```
 
-这里先理解 CPU 多线程与竞争条件即可，CUDA 的 Warp 并行机制会在后面学习。
+**实验 2：std::mutex 互斥锁**
+
+> **运行**：`g++ -std=c++20 -O2 -pthread 09_mutex.cpp -o 09_mutex && ./09_mutex`
+
+```cpp
+#include <iostream>
+#include <thread>
+#include <mutex>
+
+using namespace std;
+
+int counter = 0;
+
+mutex mtx;
+
+// 线程函数
+void worker() {
+
+    for (int i = 0; i < 100000; i++) {
+
+        // 加锁
+        mtx.lock();
+
+        counter++;
+
+        // 解锁
+        mtx.unlock();
+    }
+}
+
+int main() {
+
+    thread t1(worker);
+
+    thread t2(worker);
+
+    t1.join();
+
+    t2.join();
+
+    cout << "counter = "
+         << counter << endl;
+
+    return 0;
+}
+```
+
+更推荐使用 RAII 风格的锁管理：
+
+```c++
+void worker() {
+
+    for (int i = 0; i < 100000; i++) {
+
+        lock_guard<mutex> lock(mtx);
+
+        counter++;
+    }
+}
+```
+
+**实验 3：std::atomic 原子操作**
+
+> **运行**：`g++ -std=c++20 -O2 09_atomic.cpp -o 09_atomic && ./09_atomic`
+
+```c++
+#include <iostream>
+#include <thread>
+#include <atomic>
+
+using namespace std;
+
+// 原子变量
+atomic<int> counter(0);
+
+void worker() {
+
+    for (int i = 0; i < 100000; i++) {
+
+        counter.fetch_add(1);
+    }
+}
+
+int main() {
+
+    thread t1(worker);
+
+    thread t2(worker);
+
+    t1.join();
+
+    t2.join();
+
+    cout << "counter = "
+         << counter.load() << endl;
+
+    return 0;
+}
+```
+
+**实验 4：Race Condition 竞争条件**
+
+> **运行**：`g++ -std=c++20 -O2 09_race_condition.cpp -o 09_race_condition && ./09_race_condition`
+
+```cpp
+#include <iostream>
+#include <thread>
+
+using namespace std;
+
+int counter = 0;
+
+// 存在竞争条件
+void worker() {
+
+    for (int i = 0; i < 100000; i++) {
+
+        counter++;
+    }
+}
+
+int main() {
+
+    thread t1(worker);
+
+    thread t2(worker);
+
+    t1.join();
+
+    t2.join();
+
+    cout << "counter = "
+         << counter << endl;
+
+    return 0;
+}
+```
+
+理论上期望：
+
+```
+200000
+```
+
+但由于多个线程同时读写非原子变量，程序存在数据竞争，属于 C++ 未定义行为，结果不能保证。
+
+重点理解：
+
+```
+counter++;
+```
+
+并不是一个不可分割的操作，可以粗略理解为：
+
+```
+读取 counter
+    |
+    v
+加 1
+    |
+    v
+写回 counter
+```
+
+多个线程交错执行时可能产生数据竞争。
+
+**实验 5：Deadlock 死锁**
+
+> **运行**：`g++ -std=c++20 -O2 09_deadlock.cpp -o 09_deadlock && ./09_deadlock`
+
+```cpp
+#include <iostream>
+#include <thread>
+#include <mutex>
+#include <chrono>
+
+using namespace std;
+
+mutex mutex_a;
+mutex mutex_b;
+
+// 线程 1
+void worker1() {
+
+    lock_guard<mutex> lock1(mutex_a);
+
+    this_thread::sleep_for(
+        chrono::milliseconds(100)
+    );
+
+    lock_guard<mutex> lock2(mutex_b);
+
+    cout << "Worker 1 finished" << endl;
+}
+
+// 线程 2
+void worker2() {
+
+    lock_guard<mutex> lock1(mutex_b);
+
+    this_thread::sleep_for(
+        chrono::milliseconds(100)
+    );
+
+    lock_guard<mutex> lock2(mutex_a);
+
+    cout << "Worker 2 finished" << endl;
+}
+
+int main() {
+
+    thread t1(worker1);
+
+    thread t2(worker2);
+
+    t1.join();
+
+    t2.join();
+
+    return 0;
+}
+```
+
+注意：这是一个可能死锁的演示程序，不保证每次都触发死锁。如果两个线程分别持有一把锁并等待对方释放，就可能永久阻塞。
+
+解决方法：统一加锁顺序，或者使用 `std::scoped_lock`。
+
+```c++
+void worker1() {
+
+    scoped_lock lock(mutex_a, mutex_b);
+
+    cout << "Worker 1 finished" << endl;
+}
+
+void worker2() {
+
+    scoped_lock lock(mutex_a, mutex_b);
+
+    cout << "Worker 2 finished" << endl;
+}
+```
+
+**实验 6：线程安全的数组求和**
+
+> **运行**：`g++ -std=c++20 -O2 09_parallel_sum.cpp -o 09_parallel_sum && ./09_parallel_sum`
+
+```cpp
+#include <iostream>
+#include <vector>
+#include <thread>
+#include <mutex>
+
+using namespace std;
+
+long long total_sum = 0;
+
+mutex sum_mutex;
+
+// 每个线程计算一段数据
+void partial_sum(
+    const vector<int>& data,
+    int start,
+    int end
+) {
+
+    long long local_sum = 0;
+
+    for (int i = start; i < end; i++) {
+
+        local_sum += data[i];
+    }
+
+    // 只在汇总时加锁
+    {
+        lock_guard<mutex> lock(sum_mutex);
+
+        total_sum += local_sum;
+    }
+}
+
+int main() {
+
+    const int N = 1000000;
+
+    vector<int> data(N, 1);
+
+    const int THREADS = 4;
+
+    vector<thread> workers;
+
+    int chunk = (N + THREADS - 1) / THREADS;
+
+    for (int i = 0; i < THREADS; i++) {
+
+        int start = i * chunk;
+
+        int end = min(start + chunk, N);
+
+        workers.emplace_back(
+            partial_sum,
+            cref(data),
+            start,
+            end
+        );
+    }
+
+    // 等待全部线程
+    for (auto& t : workers) {
+
+        t.join();
+    }
+
+    cout << "Parallel sum: "
+         << total_sum << endl;
+
+    return 0;
+}
+```
+
+预期输出：
+
+```
+Parallel sum: 1000000
+```
+
+重点理解：
+
+- 将数组划分为多个数据块。
+- 每个线程独立处理自己的数据。
+- 最后通过互斥锁汇总结果。
+- 减少锁的使用次数，避免每处理一个元素就加锁。
+
+
 
 #### 1.1 阶段作业
 
@@ -490,6 +2978,147 @@ int main() {
 - [ ] 使用 std::thread 实现多线程数组求和。
 
 **验收标准**：能够不依赖 Python，独立编写和编译简单 C++ 程序，能读懂常见 CUDA C++ 代码。
+
+**实验 1：使用 C++ 实现 Vector Add**
+
+要求：
+
+- 使用 `std::vector` 创建输入数组。
+- 使用指针访问底层数据。
+- 使用模板实现通用数据类型。
+- 使用函数实现向量加法。
+- 使用 `std::chrono` 统计执行时间。
+
+> **运行**：`g++ -std=c++20 -O2 vector_add.cpp -o vector_add && ./vector_add`
+
+```c++
+#include <iostream>
+#include <vector>
+#include <chrono>
+
+using namespace std;
+
+template <typename T>
+void vector_add(
+    const T* A,
+    const T* B,
+    T* C,
+    int N
+) {
+
+    for (int i = 0; i < N; i++) {
+
+        C[i] = A[i] + B[i];
+    }
+}
+
+int main() {
+
+    const int N = 1000000;
+
+    vector<float> A(N, 1.0f);
+    vector<float> B(N, 2.0f);
+    vector<float> C(N, 0.0f);
+
+    auto start = chrono::high_resolution_clock::now();
+
+    vector_add(
+        A.data(),
+        B.data(),
+        C.data(),
+        N
+    );
+
+    auto end = chrono::high_resolution_clock::now();
+
+    chrono::duration<double, milli> elapsed = end - start;
+
+    cout << "C[0] = " << C[0] << endl;
+
+    cout << "C[N-1] = " << C[N-1] << endl;
+
+    cout << "Time: " << elapsed.count() << " ms" << endl;
+
+    return 0;
+}
+```
+
+**实验 2：实现一个简易 Tensor 类**
+
+要求：
+
+- 支持 Shape。
+- 支持 Stride。
+- 支持 Data Pointer。
+- 支持 float 数据类型。
+- 支持连续内存分配。
+- 支持二维 Tensor 下标访问。
+- 使用 RAII 管理内存。
+
+> **运行**：`g++ -std=c++20 -O2 simple_tensor.cpp -o simple_tensor && ./simple_tensor`
+
+```cpp
+class Tensor {
+
+public:
+
+    Tensor(int rows, int cols);
+
+    ~Tensor();
+
+    float& at(int row, int col);
+
+    void fill(float value);
+
+    void print() const;
+
+    int numel() const;
+
+    float* data();
+
+};
+```
+
+**实验 3：CPU 多线程矩阵加法**
+
+要求：
+
+- 使用二维矩阵。
+- 使用连续内存存储。
+- 使用 std::thread 创建多个线程。
+- 将矩阵划分为多个数据块。
+- 每个线程独立计算。
+- 不产生数据竞争。
+- 统计单线程与多线程执行时间。
+
+> **运行**：`g++ -std=c++20 -O2 parallel_matrix_add.cpp -o parallel_matrix_add && ./parallel_matrix_add`
+
+**实验 4：CMake 工程组织**
+
+将前三个实验整理为一个完整项目：
+
+要求：
+
+- 使用 CMake 构建。
+- 将 Tensor 封装为独立模块。
+- 能够编译多个源文件。
+- 能够链接静态库。
+- 能够运行测试程序。
+
+```tex
+cpp_project/
+├── CMakeLists.txt
+├── include/
+│   └── tensor.h
+├── src/
+│   ├── tensor.cpp
+│   ├── vector_add.cpp
+│   └── main.cpp
+└── tests/
+    └── test_tensor.cpp
+```
+
+
 
 ### 1.2 GPU 硬件架构
 
@@ -603,6 +3232,8 @@ nvidia-smi -q
 
 查询 CUDA 设备属性：
 
+> **文件**：`cuda-learning/02_gpu_arch/device_info.cu` ｜ **运行**：`nvcc -arch=native 02_gpu_arch/device_info.cu -o device_info && ./device_info`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -683,6 +3314,8 @@ int main() {
 
 创建 `hello.cu`：
 
+> **文件**：`cuda-learning/03_cuda_basic/hello.cu` ｜ **运行**：`nvcc -arch=native 03_cuda_basic/hello.cu -o hello && ./hello`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -746,6 +3379,8 @@ hello<<<2, 4>>>();
 
 **代码实验**：
 
+> **文件**：`cuda-learning/03_cuda_basic/function_qualifiers.cu` ｜ **运行**：`nvcc -arch=native 03_cuda_basic/function_qualifiers.cu -o qualifiers && ./qualifiers`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -805,6 +3440,8 @@ idx = blockIdx.x * blockDim.x + threadIdx.x
 
 **代码实验**：每个线程处理一个数组元素。
 
+> **文件**：`cuda-learning/03_cuda_basic/print_index.cu` ｜ **运行**：`nvcc -arch=native 03_cuda_basic/print_index.cu -o print_index && ./print_index`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -845,6 +3482,8 @@ C[i] = A[i] + B[i]
 ```
 
 **完整代码**：
+
+> **文件**：`cuda-learning/03_cuda_basic/vector_add.cu` ｜ **运行**：`nvcc -arch=native 03_cuda_basic/vector_add.cu -o vector_add && ./vector_add`
 
 ```cpp
 #include <iostream>
@@ -943,6 +3582,8 @@ C[0] = 3
 
 **实战**：矩阵元素加法。
 
+> **文件**：`cuda-learning/03_cuda_basic/matrix_add.cu`（片段：需自行补齐 GPU 内存分配、Kernel 启动与结果验证） ｜ **运行**：补齐后 `nvcc -arch=native 03_cuda_basic/matrix_add.cu -o matrix_add && ./matrix_add`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -1010,6 +3651,8 @@ int main() {
 
 **实验**：多个线程累加一个全局计数器。
 
+> **文件**：`cuda-learning/03_cuda_basic/atomic_add.cu` ｜ **运行**：`nvcc -arch=native 03_cuda_basic/atomic_add.cu -o atomic_add && ./atomic_add`（预期输出 2560）
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -1062,6 +3705,8 @@ Counter = 2560
 必须养成检查错误的习惯。
 
 **推荐封装**：
+
+> **文件**：`cuda-learning/common/cuda_check.h`（错误检查宏保存为头文件） ｜ **用法**：各 CUDA 程序 `#include "cuda_check.h"` 后用 `CUDA_CHECK(api)` 包裹调用
 
 ```cpp
 #include <iostream>
@@ -1171,6 +3816,8 @@ nvcc -Xptxas=-v test.cu -o test
 
 **实战**：连续访存与非连续访存。
 
+> **文件**：`cuda-learning/04_memory/coalescing.cu`（片段：需补 main 与 stride=1/2/4/8 计时对比） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
+
 ```cpp
 #include <cuda_runtime.h>
 
@@ -1227,6 +3874,8 @@ __global__ void strided(
 - Asynchronous Copy 基础
 
 **实验**：使用 Shared Memory 进行数组反转。
+
+> **文件**：`cuda-learning/04_memory/shared_memory.cu` ｜ **运行**：`nvcc -arch=native 04_memory/shared_memory.cu -o shared_memory && ./shared_memory`（预期输出 255）
 
 ```cpp
 #include <iostream>
@@ -1309,6 +3958,8 @@ int main() {
 **重点理解**：多个线程访问同一个 Shared Memory Bank 的不同地址时，可能产生 Bank Conflict，导致访问串行化。
 
 **实战**：研究二维数组的行列访问。
+
+> **文件**：并入 `cuda-learning/04_memory/transpose.cu`（对比 tile[32][32] 与 tile[32][33] 的 Bank Conflict）
 
 ```cpp
 __shared__ float tile[32][32];
@@ -1430,6 +4081,8 @@ BW = 200MB / 0.002s = 100GB/s
 
 **代码实验**：创建两个 Stream。
 
+> **文件**：`cuda-learning/05_advanced/streams.cu` ｜ **运行**：`nvcc -arch=native 05_advanced/streams.cu -o streams && ./streams`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -1503,6 +4156,8 @@ int main() {
 
 **代码实验**：测量 Kernel 执行时间。
 
+> **文件**：`cuda-learning/05_advanced/events.cu` ｜ **运行**：`nvcc -arch=native 05_advanced/events.cu -o events && ./events`
+
 ```cpp
 #include <iostream>
 #include <cuda_runtime.h>
@@ -1575,6 +4230,8 @@ int main() {
 - Compute / Copy Overlap
 
 **核心 API**：
+
+> **文件**：`cuda-learning/05_advanced/async_copy.cu`（片段：按 1.5.3 实验要求补全 Pageable vs Pinned 对比） ｜ **运行**：补全后编译运行，并用 `nsys profile ./async_copy` 验证重叠
 
 ```cpp
 cudaMallocHost(&h_data, size);
@@ -1662,6 +4319,8 @@ Stream 2：        传输 B → 计算 B → 传输 D
 | `cudaGraphExecDestroy()` | 销毁可执行 Graph |
 
 **代码实验**：捕获并重复执行一个 Kernel。
+
+> **文件**：`cuda-learning/05_advanced/cuda_graph.cu` ｜ **运行**：`nvcc -arch=native 05_advanced/cuda_graph.cu -o cuda_graph && ./cuda_graph`
 
 ```cpp
 #include <iostream>
@@ -1758,6 +4417,8 @@ CUDA Graph 可以把一组操作捕获成图，后续重复执行，降低重复
 - Warp 内数据交换
 
 **代码实验**：使用 Warp Shuffle 完成求和。
+
+> **文件**：`cuda-learning/05_advanced/warp_shuffle.cu` ｜ **运行**：`nvcc -arch=native 05_advanced/warp_shuffle.cu -o warp_shuffle && ./warp_shuffle`（预期输出 Sum = 528）
 
 ```cpp
 #include <iostream>
@@ -1870,6 +4531,10 @@ Sum = 528
 ```text
 cuda-learning/
 │
+├── common/
+│   ├── cuda_check.h
+│   └── kernel_harness.cu
+│
 ├── 01_cpp_basics/
 │   ├── pointer.cpp
 │   ├── vector.cpp
@@ -1906,6 +4571,101 @@ cuda-learning/
     ├── gemm/
     └── benchmark/
 ```
+
+#### 通用运行模板（片段代码补全用）
+
+本文档部分代码块只包含 kernel 或函数定义（上文标注为「片段」），需要补上 `main()` 或启动代码才能运行。统一使用以下模板，把片段 kernel 粘贴到标注位置即可。
+
+**`common/cuda_check.h`**（CUDA 错误检查宏，保存为头文件）：
+
+```cpp
+#pragma once
+#include <iostream>
+#include <cstdlib>
+#include <cuda_runtime.h>
+
+#define CUDA_CHECK(call) do { \
+    cudaError_t err = (call); \
+    if (err != cudaSuccess) { \
+        std::cerr << "CUDA Error: " \
+                  << cudaGetErrorString(err) \
+                  << " at " << __FILE__ \
+                  << ":" << __LINE__ \
+                  << std::endl; \
+        std::exit(EXIT_FAILURE); \
+    } \
+} while(0)
+```
+
+**`common/kernel_harness.cu`**（片段 kernel 的通用测试模板）：
+
+```cpp
+// 用法：把片段中的 __global__ kernel 粘贴到 ① 处，
+// 在 ② 处按 kernel 签名补一行启动代码，然后编译运行。
+#include <cstdio>
+#include <vector>
+#include <cuda_runtime.h>
+#include "cuda_check.h"
+
+// ① 把片段 kernel 粘贴到这里
+
+int main() {
+    const int N = 1 << 20;
+    std::vector<float> h(N, 1.0f);
+
+    float *d_in, *d_out;
+    CUDA_CHECK(cudaMalloc(&d_in,  N * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_out, N * sizeof(float)));
+    CUDA_CHECK(cudaMemcpy(d_in, h.data(), N * sizeof(float),
+                          cudaMemcpyHostToDevice));
+
+    int threads = 256;
+    int blocks  = (N + threads - 1) / threads;
+
+    // ② 启动你的 kernel，例如：
+    // your_kernel<<<blocks, threads>>>(d_in, d_out, N);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+
+    std::vector<float> h_out(N);
+    CUDA_CHECK(cudaMemcpy(h_out.data(), d_out, N * sizeof(float),
+                          cudaMemcpyDeviceToHost));
+    std::printf("h_out[0] = %f\n", h_out[0]);
+
+    CUDA_CHECK(cudaFree(d_in));
+    CUDA_CHECK(cudaFree(d_out));
+    return 0;
+}
+```
+
+**Triton 片段启动模板**：
+
+```python
+import torch
+import triton
+import triton.language as tl
+
+# ① 把片段中的 @triton.jit kernel 粘贴到这里
+
+# ② 按 kernel 签名写包装函数
+def run(x):
+    out = torch.empty_like(x)
+    n = x.numel()
+    your_kernel[(triton.cdiv(n, 1024),)](x, out, n, 1024)
+    return out
+
+if __name__ == "__main__":
+    x = torch.randn(1024 * 1024, device="cuda")
+    print(run(x)[:8])
+```
+
+**运行约定**：
+
+- 所有「运行」命令均以各阶段仓库根目录为工作目录。
+- Windows 下 `nvcc` 产物为 `.exe`，`./hello` 写成 `hello.exe` 或 `hello` 均可；纯 C++ 用 `g++`（MinGW）或 MSVC `cl /EHsc /O2`。
+- vLLM、SGLang、NCCL、`torchrun`（nccl 后端）需要 Linux 环境（WSL2 或云 GPU）；分布式脚本单卡验证时可临时把 `backend="nccl"` 改为 `backend="gloo"` 并去掉 CUDA 依赖。
+- 所有片段 kernel 建议用 `CUDA_CHECK` 包裹 API 调用，并在 Kernel 启动后检查 `cudaGetLastError()`。
+
 
 #### 实验 1：Vector Add
 
@@ -1954,6 +4714,8 @@ B[j, i] = A[i, j]
 3. Padding 优化版本。
 
 **参考核心代码**：
+
+> **文件**：`cuda-learning/06_projects/matrix_transpose/transpose.cu`（片段：需补 main 与 Naive 版本对比） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行，再用 `ncu --set full ./transpose` 对比访存指标
 
 ```cpp
 #define TILE 32
@@ -2016,6 +4778,8 @@ S = Σ A[i]，i = 0 … N-1
 - Atomic Reduction
 
 **参考代码**：
+
+> **文件**：`cuda-learning/06_projects/reduction/reduce.cu`（片段：需补 main；Block 线程数须为 256，output 启动前清零） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 #include <cuda_runtime.h>
@@ -2082,6 +4846,8 @@ y_i = e^{x_i - m} / Σ_j e^{x_j - m}
 ```
 
 **参考代码**：
+
+> **文件**：`cuda-learning/06_projects/softmax/softmax.cu`（片段：需补 main；单 Block、N≤256） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 #include <cuda_runtime.h>
@@ -2184,6 +4950,8 @@ C[M×N] = A[M×K] × B[K×N]
 3. CUDA Shared Memory Tiled GEMM。
 
 **参考代码**：基础 CUDA GEMM。
+
+> **文件**：`cuda-learning/06_projects/gemm/gemm_naive.cu`（片段：需补 main 与 GFLOPS 统计） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 #include <cuda_runtime.h>
@@ -2323,6 +5091,8 @@ FLOPs ≈ 2MNK
 
 **代码实验**：计算 GEMM 的 FLOPs。
 
+> **文件**：`gpu-operator-optimization/01_basic/flops.py` ｜ **运行**：`python 01_basic/flops.py`
+
 ```python
 def calculate_flops(M, N, K):
     return 2 * M * N * K
@@ -2345,6 +5115,8 @@ TFLOPs: 0.137
 ```
 
 再假设 GPU 执行这个矩阵乘法用了 2ms：
+
+> **文件**：并入 `gpu-operator-optimization/01_basic/flops.py` ｜ **运行**：`python 01_basic/flops.py`
 
 ```python
 execution_time = 0.002
@@ -2396,6 +5168,8 @@ AI = 1 / 12 ≈ 0.083
 
 **代码实验**：计算不同算子的算术强度。
 
+> **文件**：`gpu-operator-optimization/01_basic/arithmetic_intensity.py` ｜ **运行**：`python 01_basic/arithmetic_intensity.py`
+
 ```python
 def arithmetic_intensity(flops, memory_bytes):
     return flops / memory_bytes
@@ -2441,6 +5215,8 @@ BW = Memory Bytes / Time
 ```
 
 **代码实验**：
+
+> **文件**：`gpu-operator-optimization/01_basic/bandwidth.py` ｜ **运行**：`python 01_basic/bandwidth.py`（分别测 1M/16M/64M）
 
 ```python
 import torch
@@ -2519,6 +5295,8 @@ print(f"Bandwidth: {bandwidth:.2f} GB/s")
 
 **代码实验**：对比两个不同类型的算子。
 
+> **文件**：`gpu-operator-optimization/01_basic/bound_compare.py` ｜ **运行**：`python 01_basic/bound_compare.py`，再用 `ncu --set full python 01_basic/bound_compare.py` 判断瓶颈
+
 ```python
 import torch
 
@@ -2557,6 +5335,8 @@ GPU Kernel 的启动需要 CPU 侧进行调度。
 
 例如：
 
+> **文件**：并入 `gpu-operator-optimization/01_basic/launch_overhead.py`（下面两个片段合并保存）
+
 ```python
 import torch
 
@@ -2569,6 +5349,8 @@ def small_kernel():
 
 假设需要执行 100 次：
 
+> **文件**：并入 `gpu-operator-optimization/01_basic/launch_overhead.py` ｜ **运行**：`python 01_basic/launch_overhead.py`
+
 ```python
 def run_many():
     for _ in range(100):
@@ -2578,6 +5360,8 @@ def run_many():
 ```
 
 对比：
+
+> **文件**：并入 `gpu-operator-optimization/01_basic/launch_overhead.py` ｜ **运行**：`python 01_basic/launch_overhead.py`
 
 ```python
 def run_fused():
@@ -2663,6 +5447,8 @@ Kernel 1：Add + ReLU
 
 先使用 PyTorch 实现：
 
+> **文件**：并入 `gpu-operator-optimization/01_basic/operator_fusion.py`（PyTorch 基线，与下文 Triton kernel 合并保存）
+
 ```python
 def unfused(x, residual):
     y = x + residual
@@ -2670,6 +5456,8 @@ def unfused(x, residual):
 ```
 
 再使用 Triton 实现融合版本：
+
+> **文件**：`gpu-operator-optimization/01_basic/operator_fusion.py`（Triton 片段：需按 1.6「通用运行模板」补启动包装） ｜ **运行**：`python 01_basic/operator_fusion.py`
 
 ```python
 import torch
@@ -2721,6 +5509,8 @@ Performance = min(PeakCompute, AI × PeakBW)
 - PeakBW：GPU 峰值显存带宽。
 
 **代码实验**：自己实现 Roofline 计算器。
+
+> **文件**：`gpu-operator-optimization/01_basic/roofline.py` ｜ **运行**：`python 01_basic/roofline.py`（示例参数，替换为自己 GPU 的峰值规格）
 
 ```python
 def roofline(ai, peak_tflops, peak_bw):
@@ -2794,6 +5584,8 @@ C[i][j] = Σ (A[i][k] × B[k][j])，k = 0 … K-1
 
 **代码实验**：CPU 实现 GEMM。
 
+> **文件**：`gpu-operator-optimization/02_gemm/cpu_gemm.py` ｜ **运行**：`python 02_gemm/cpu_gemm.py`
+
 ```python
 import torch
 
@@ -2822,6 +5614,8 @@ print(torch.allclose(C, A @ B, atol=1e-4))
 #### 2.2.2 Naive GEMM
 
 最基础的 CUDA 实现：
+
+> **文件**：`gpu-operator-optimization/02_gemm/naive_gemm.cu`（片段：需补 main） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 __global__ void naive_gemm(
@@ -2867,6 +5661,8 @@ __global__ void naive_gemm(
 这是 GEMM 优化的第一步。
 
 核心思想：将 A 和 B 分块加载到 Shared Memory。
+
+> **文件**：`gpu-operator-optimization/02_gemm/tiled_gemm.cu`（片段：需补 main；TILE=16） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 #define TILE 16
@@ -3014,6 +5810,8 @@ D = A × B + C
 
 **实验**：使用 PyTorch 调用 Tensor Core 路径。
 
+> **文件**：`gpu-operator-optimization/02_gemm/pytorch_matmul.py`（与下文 BF16 片段合并保存） ｜ **运行**：`python 02_gemm/pytorch_matmul.py`
+
 ```python
 import torch
 
@@ -3039,6 +5837,8 @@ print(C.shape)
 ```
 
 再使用：
+
+> **文件**：并入 `gpu-operator-optimization/02_gemm/pytorch_matmul.py` ｜ **运行**：`python 02_gemm/pytorch_matmul.py`
 
 ```python
 A = A.to(torch.bfloat16)
@@ -3067,6 +5867,8 @@ C = A @ B
 | FP8 | 更低精度 | 需要量化与缩放管理 |
 
 **实验**：
+
+> **文件**：`gpu-operator-optimization/02_gemm/dtype_compare.py` ｜ **运行**：`python 02_gemm/dtype_compare.py`
 
 ```python
 import torch
@@ -3163,6 +5965,8 @@ y_i = e^{x_i - m} / Σ_j e^{x_j - m}
 
 **Python 实验**：
 
+> **文件**：`gpu-operator-optimization/03_softmax/pytorch_softmax.py` ｜ **运行**：`python 03_softmax/pytorch_softmax.py`
+
 ```python
 import torch
 
@@ -3201,6 +6005,8 @@ m = max(x_0, x_1, …, x_{N-1})
 - Warp Shuffle。
 
 **CUDA 实验**：
+
+> **文件**：`gpu-operator-optimization/03_softmax/max_reduce.cu`（片段：需补 main） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 __global__ void max_reduce(
@@ -3256,6 +6062,8 @@ s = Σ_i e^{x_i - m}
 
 **Warp Reduction**：在一个 Warp 内完成数据交换和求和。
 
+> **文件**：`gpu-operator-optimization/03_softmax/warp_reduction.cuh`（片段：保存为头文件，供 Softmax/RMSNorm 复用）
+
 ```cpp
 __device__ float warp_sum(float value) {
 
@@ -3302,6 +6110,8 @@ Block 最终结果
 #### 2.3.5 CUDA Softmax 实现
 
 先完成一个简单版本：
+
+> **文件**：`gpu-operator-optimization/03_softmax/cuda_softmax.cu`（片段：需补 main；单 Block、N≤256） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 #include <cuda_runtime.h>
@@ -3410,6 +6220,8 @@ l_b = Σ_{x ∈ block} e^{x - m_b}
 ```
 
 **Python 实验**：
+
+> **文件**：`gpu-operator-optimization/03_softmax/online_softmax.py` ｜ **运行**：`python 03_softmax/online_softmax.py`（与 torch.logsumexp 对比）
 
 ```python
 import torch
@@ -3523,6 +6335,8 @@ y_i = γ_i × x̂_i + β_i
 
 **Python 实验**：手动实现 LayerNorm。
 
+> **文件**：`gpu-operator-optimization/04_rmsnorm/pytorch_layernorm.py` ｜ **运行**：`python 04_rmsnorm/pytorch_layernorm.py`
+
 ```python
 import torch
 
@@ -3585,6 +6399,8 @@ y_i = x_i / RMS(x) × γ_i
 
 **Python 实验**：
 
+> **文件**：`gpu-operator-optimization/04_rmsnorm/pytorch_rmsnorm.py` ｜ **运行**：`python 04_rmsnorm/pytorch_rmsnorm.py`
+
 ```python
 import torch
 
@@ -3636,6 +6452,8 @@ r = 1 / √(s/N + ε)
 - FP32 Accumulation。
 
 **CUDA 代码实验**：实现 RMSNorm 核心 Reduction。
+
+> **文件**：`gpu-operator-optimization/04_rmsnorm/cuda_rmsnorm.cu`（片段：需补 main；N=256 单 Block） ｜ **运行**：按 1.6「通用运行模板」补全后编译运行
 
 ```cpp
 __global__ void rms_norm(
@@ -3709,6 +6527,8 @@ __global__ void rms_norm(
 
 例如：
 
+> **文件**：并入 `gpu-operator-optimization/04_rmsnorm/cuda_rmsnorm.cu` 的向量化版本（注意对齐与尾部处理）
+
 ```cpp
 float4 value =
     reinterpret_cast<const float4*>(input)[idx];
@@ -3743,6 +6563,8 @@ Residual Add + RMSNorm
 ```
 
 **PyTorch 基础版本**：
+
+> **文件**：`gpu-operator-optimization/04_rmsnorm/fused_rmsnorm.py`（PyTorch 基线） ｜ **运行**：`python 04_rmsnorm/fused_rmsnorm.py`
 
 ```python
 def residual_rmsnorm(x, residual, weight, eps=1e-6):
@@ -3822,6 +6644,8 @@ Output
 
 **Python 实验**：手动实现 Attention。
 
+> **文件**：`gpu-operator-optimization/05_attention/naive_attention.py`（下文 Causal Mask 片段并入此文件） ｜ **运行**：`python 05_attention/naive_attention.py`
+
 ```python
 import torch
 import math
@@ -3883,6 +6707,8 @@ print(output.shape)
 
 **代码实验**：
 
+> **文件**：`gpu-operator-optimization/05_attention/gqa_attention.py` ｜ **运行**：`python 05_attention/gqa_attention.py`
+
 ```python
 import torch
 
@@ -3933,6 +6759,8 @@ Decoder-only LLM 通常采用因果 Attention。
 ```
 
 **代码**：
+
+> **文件**：并入 `gpu-operator-optimization/05_attention/naive_attention.py` ｜ **运行**：`python 05_attention/naive_attention.py`
 
 ```python
 S = 128
@@ -4034,6 +6862,8 @@ FlashAttention 的核心思想：通过分块计算和 Online Softmax，避免�
 
 **代码实验**：PyTorch 分块 Attention 原型。
 
+> **文件**：`gpu-operator-optimization/05_attention/tiled_attention.py` ｜ **运行**：`python 05_attention/tiled_attention.py`
+
 ```python
 import torch
 import math
@@ -4077,6 +6907,8 @@ def tiled_attention(q, k, v, block_size=128):
 - KV Cache 读取带宽。
 
 **代码实验**：计算 KV Cache 大小。
+
+> **文件**：`gpu-operator-optimization/05_attention/kv_cache_size.py` ｜ **运行**：`python 05_attention/kv_cache_size.py`
 
 ```python
 def kv_cache_size(
@@ -4130,6 +6962,8 @@ print("KV Cache GB:", size / 1024**3)
 **建议阅读**：*Efficient Memory Management for Large Language Model Serving with PagedAttention*（vLLM 论文）。
 
 **代码实验**：模拟 Block Table。
+
+> **文件**：`gpu-operator-optimization/05_attention/block_table.py` ｜ **运行**：`python 05_attention/block_table.py`
 
 ```python
 BLOCK_SIZE = 16
@@ -4256,6 +7090,8 @@ G(x) = Softmax(x × W_g)
 
 **Python 实验**：
 
+> **文件**：`gpu-operator-optimization/06_moe/router.py` ｜ **运行**：`python 06_moe/router.py`
+
 ```python
 import torch
 
@@ -4283,6 +7119,8 @@ print(probs.shape)
 #### 2.6.3 TopK
 
 选择概率最大的 K 个专家。
+
+> **文件**：`gpu-operator-optimization/06_moe/topk.py`（片段：可与 router.py 合并） ｜ **运行**：`python 06_moe/topk.py`
 
 ```python
 topk_values, topk_indices = torch.topk(
@@ -4334,6 +7172,8 @@ Token 3
 ```
 
 **代码实验**：
+
+> **文件**：`gpu-operator-optimization/06_moe/dispatch.py` ｜ **运行**：`python 06_moe/dispatch.py`
 
 ```python
 import torch
@@ -4443,6 +7283,8 @@ Grouped GEMM 可以将多个不同尺寸的矩阵乘法组织起来统一调度�
 
 **代码实验**：统计 Expert 负载。
 
+> **文件**：`gpu-operator-optimization/06_moe/load_balance.py` ｜ **运行**：`python 06_moe/load_balance.py`
+
 ```python
 import torch
 
@@ -4542,6 +7384,8 @@ Program → Tile → Tensor Operations
 
 第一个实验：
 
+> **文件**：`gpu-operator-optimization/01_basic/triton_vector_add.py` ｜ **运行**：`python 01_basic/triton_vector_add.py`
+
 ```python
 import torch
 import triton
@@ -4607,6 +7451,8 @@ print(torch.allclose(c, a + b))
 
 这是非常重要的实验。
 
+> **文件**：`gpu-operator-optimization/03_softmax/triton_softmax.py`（与下文包装函数合并保存）
+
 ```python
 import torch
 import triton
@@ -4646,6 +7492,8 @@ def softmax_kernel(
 
 包装函数：
 
+> **文件**：并入 `gpu-operator-optimization/03_softmax/triton_softmax.py` ｜ **运行**：`python 03_softmax/triton_softmax.py`（补 __main__ 测试并与 PyTorch 对比）
+
 ```python
 def triton_softmax(x):
 
@@ -4678,6 +7526,8 @@ def triton_softmax(x):
 #### 2.7.4 Triton RMSNorm
 
 **实验代码**：
+
+> **文件**：`gpu-operator-optimization/04_rmsnorm/triton_rmsnorm.py`（与下文包装函数合并保存）
 
 ```python
 @triton.jit
@@ -4724,6 +7574,8 @@ def rmsnorm_kernel(
 
 包装函数：
 
+> **文件**：并入 `gpu-operator-optimization/04_rmsnorm/triton_rmsnorm.py` ｜ **运行**：`python 04_rmsnorm/triton_rmsnorm.py`
+
 ```python
 def triton_rmsnorm(x, weight, eps=1e-6):
 
@@ -4758,6 +7610,8 @@ def triton_rmsnorm(x, weight, eps=1e-6):
 这是 Triton 最重要的进阶实验之一。
 
 **核心代码**：
+
+> **文件**：`gpu-operator-optimization/02_gemm/triton_gemm.py`（片段：需补启动 grid 与 num_warps/num_stages 配置） ｜ **运行**：补全后 `python 02_gemm/triton_gemm.py`
 
 ```python
 @triton.jit
@@ -4887,6 +7741,8 @@ Attention 建议优先阅读官方 Fused Attention 教程和相关实现。
 
 **实验**：
 
+> **文件**：并入 `gpu-operator-optimization/02_gemm/triton_gemm.py`（num_warps/num_stages 调参实验）
+
 ```python
 for num_warps in [4, 8]:
 
@@ -5004,6 +7860,8 @@ gpu-operator-optimization/
 
 **测试矩阵规模**：
 
+> **文件**：并入 `gpu-operator-optimization/07_benchmark/performance.py`（GEMM 测试规模）
+
 ```python
 shapes = [
     (128, 128, 128),
@@ -5015,6 +7873,8 @@ shapes = [
 ```
 
 **性能记录**：
+
+> **文件**：并入 `gpu-operator-optimization/07_benchmark/performance.py`（结果记录结构）
 
 ```python
 results = {
@@ -5062,6 +7922,8 @@ V5：Softmax Fusion
 
 **测试不同 Hidden Size**：
 
+> **文件**：并入 `gpu-operator-optimization/07_benchmark/performance.py`（Softmax 测试规模）
+
 ```python
 shapes = [
     (32, 768),
@@ -5106,6 +7968,8 @@ V5：FP16 / BF16 优化
 ```
 
 **测试**：
+
+> **文件**：并入 `gpu-operator-optimization/07_benchmark/performance.py`（RMSNorm 测试规模）
 
 ```python
 hidden_sizes = [
@@ -5152,6 +8016,8 @@ V5：PyTorch SDPA / FlashAttention 对比
 ```
 
 **测试不同序列长度**：
+
+> **文件**：并入 `gpu-operator-optimization/07_benchmark/performance.py`（Attention 测试规模）
 
 ```python
 seq_lengths = [
@@ -5203,6 +8069,8 @@ seq_lengths = [
 - Nsight Compute。
 
 **统一 Benchmark 代码**：
+
+> **文件**：`gpu-operator-optimization/07_benchmark/benchmark.py`（统一 Benchmark 函数，供各算子脚本 import）
 
 ```python
 import torch
@@ -5384,6 +8252,8 @@ BW = 8GB / 0.004s = 2000GB/s
 
 **代码实验**：测量 GPU 显存读写带宽。
 
+> **文件**：`performance-analysis/perf_basics/bandwidth_copy.py` ｜ **运行**：`python perf_basics/bandwidth_copy.py`
+
 ```python
 import torch
 import time
@@ -5440,6 +8310,8 @@ AI = FLOPs / Memory Traffic (Bytes)
 
 **代码实验**：比较 GEMM 和 Elementwise 的算术强度。
 
+> **文件**：`performance-analysis/perf_basics/arithmetic_intensity.py` ｜ **运行**：`python perf_basics/arithmetic_intensity.py`
+
 ```python
 def gemm_ai(M, N, K, dtype_bytes=2):
     flops = 2 * M * N * K
@@ -5486,6 +8358,8 @@ print("Elementwise AI:", elementwise_ai(10000000))
 - 延迟受限：内存请求数量不足，Warp 经常等待数据返回，显存带宽却没有跑满。
 
 **代码实验**：构造计算密集型和访存密集型任务。
+
+> **文件**：`performance-analysis/perf_basics/bound_benchmark.py` ｜ **运行**：`python perf_basics/bound_benchmark.py`，再用 Nsight Compute 判断瓶颈类型
 
 ```python
 import torch
@@ -5560,6 +8434,8 @@ P = min(1000, 100 × 3) = 300 TFLOPS
 
 **代码实验**：编写 Roofline 计算器。
 
+> **文件**：`performance-analysis/perf_basics/roofline.py` ｜ **运行**：`python perf_basics/roofline.py`（示例参数，替换为自己 GPU 规格）
+
 ```python
 def roofline(ai, peak_tflops, bandwidth_tbps):
     memory_limit = ai * bandwidth_tbps
@@ -5622,6 +8498,8 @@ Occupancy = Active Warps / Maximum Warps
 
 **代码实验**：使用 Nsight Compute 分析不同 Block Size 对 Occupancy 的影响。
 
+> **文件**：`performance-analysis/perf_basics/occupancy.cu`（片段：需补 main 与三种 Block Size 启动） ｜ **运行**：补全后 `nvcc -arch=native perf_basics/occupancy.cu -o occupancy && ncu --set full ./occupancy`
+
 ```cpp
 #include <cuda_runtime.h>
 
@@ -5642,6 +8520,8 @@ __global__ void compute_kernel(float* x, int n) {
 ```
 
 分别使用：
+
+> **文件**：并入 `performance-analysis/perf_basics/occupancy.cu`（三种 Block Size 启动对比）
 
 ```cpp
 compute_kernel<<<grid, 128>>>(x, n);
@@ -5684,6 +8564,8 @@ Speedup = 1 / (0.3 + 0.7/2) ≈ 1.54
 即使 GPU Kernel 加速 2 倍，整体也只加速约 1.54 倍。
 
 **代码实验**：
+
+> **文件**：`performance-analysis/perf_basics/amdahl.py` ｜ **运行**：`python perf_basics/amdahl.py`
 
 ```python
 def amdahl(p, speedup):
@@ -5791,6 +8673,8 @@ GPU 执行 Kernel
 
 **代码实验**：构造 CPU-GPU 执行间隙。
 
+> **文件**：`performance-analysis/nsys/cpu_gpu_gap.py` ｜ **运行**：`nsys profile --trace=cuda,osrt -o cpu_gpu_gap python nsys/cpu_gpu_gap.py`
+
 ```python
 import torch
 import time
@@ -5851,6 +8735,8 @@ Fused Kernel：12 μs + 一次 Launch 开销
 就可能获得明显收益。
 
 **代码实验**：比较大量小算子与融合计算的执行开销。
+
+> **文件**：`performance-analysis/nsys/launch_overhead.py` ｜ **运行**：`python nsys/launch_overhead.py`，再用 nsys 观察 Kernel 间隔
 
 ```python
 import torch
@@ -5913,6 +8799,8 @@ CUDA Stream 是 GPU 上的异步任务队列。
 - Copy-Compute Overlap。
 
 **代码实验**：比较串行执行与多 Stream 执行。
+
+> **文件**：`performance-analysis/nsys/stream_overlap.py` ｜ **运行**：`python nsys/stream_overlap.py`，再用 nsys 观察双 Stream 是否重叠
 
 ```python
 import torch
@@ -5977,6 +8865,8 @@ print("Parallel:", benchmark(parallel))
 
 **代码实验**：比较 Pageable 与 Pinned Memory。
 
+> **文件**：`performance-analysis/nsys/pinned_transfer.py` ｜ **运行**：`python nsys/pinned_transfer.py`
+
 ```python
 import torch
 import time
@@ -6022,6 +8912,8 @@ pip install nvtx
 ```
 
 **代码**：
+
+> **文件**：`performance-analysis/nsys/nvtx_demo.py`（先 `pip install nvtx`） ｜ **运行**：`nsys profile --trace=cuda,nvtx python nsys/nvtx_demo.py`
 
 ```python
 import torch
@@ -6162,6 +9054,8 @@ ncu --query-metrics
 
 **代码实验**：编写一个矩阵乘法程序。
 
+> **文件**：`performance-analysis/ncu/gemm_ncu.py` ｜ **运行**：`ncu --set basic --target-processes all python ncu/gemm_ncu.py`
+
 ```python
 import torch
 
@@ -6290,6 +9184,8 @@ Warp Stall 表示 Warp 暂时无法执行的原因。
 
 **实验**：分别修改 CUDA Kernel 的寄存器使用量。
 
+> **文件**：`performance-analysis/ncu/register_test.cu`（片段：需补 main） ｜ **运行**：补全后 `nvcc -Xptxas=-v ncu/register_test.cu -o register_test && ./register_test`
+
 ```cpp
 __global__ void register_test(float* out) {
     int idx = threadIdx.x + blockIdx.x * blockDim.x;
@@ -6331,6 +9227,8 @@ __global__ void register_test(float* out) {
 - Tensor Core Throughput。
 
 **实验**：比较不同精度的 GEMM。
+
+> **文件**：`performance-analysis/ncu/dtype_tflops.py` ｜ **运行**：`python ncu/dtype_tflops.py`，再用 ncu 观察 Tensor Pipe 吞吐
 
 ```python
 import torch
@@ -6492,6 +9390,8 @@ torch.profiler.tensorboard_trace_handler
 
 **代码实验**：同时采集 CPU 和 CUDA Activity。
 
+> **文件**：`performance-analysis/profiler/profiler_basic.py` ｜ **运行**：`python profiler/profiler_basic.py`
+
 ```python
 import torch
 from torch.profiler import (
@@ -6591,6 +9491,8 @@ print(time.time() - start)
 
 **实验**：比较同步前后的计时。
 
+> **文件**：`performance-analysis/profiler/sync_timing.py` ｜ **运行**：`python profiler/sync_timing.py`
+
 ```python
 import torch
 import time
@@ -6661,6 +9563,8 @@ y = torch.nn.functional.softmax(x, dim=-1)
 - Memory Fragmentation。
 
 **代码实验**：分析模型算子的显存使用。
+
+> **文件**：`performance-analysis/profiler/memory_profile.py` ｜ **运行**：`python profiler/memory_profile.py`
 
 ```python
 import torch
@@ -6749,6 +9653,8 @@ aten::matmul
 #### 3.4.8 Chrome Trace 导出
 
 **代码实验**：
+
+> **文件**：`performance-analysis/profiler/chrome_trace.py` ｜ **运行**：`python profiler/chrome_trace.py`，trace.json 用 Perfetto 打开
 
 ```python
 import torch
@@ -6886,6 +9792,8 @@ F_prefill ≈ L × (24SH² + 4S²H)
 
 这里假设标准 Dense Transformer，且 QKV、Attention Output 和 FFN 采用常见结构；实际数值取决于模型结构、GQA、FFN 类型等。
 
+> **文件**：`performance-analysis/llm_perf/prefill_flops.py` ｜ **运行**：`python llm_perf/prefill_flops.py`（扫 512/2048/4096/8192）
+
 ```python
 def estimate_prefill_flops(
     layers,
@@ -6931,6 +9839,8 @@ Decode 阶段每次通常生成一个 Token，需要重复执行模型前向计�
 
 **代码实验**：模拟 Decode 阶段的权重读取。
 
+> **文件**：`performance-analysis/llm_perf/decode_step.py`（下文 Batch Size 扫描片段并入） ｜ **运行**：`python llm_perf/decode_step.py`
+
 ```python
 import torch
 import time
@@ -6974,6 +9884,8 @@ print("Average Step:", elapsed / steps * 1000, "ms")
 ```
 
 **扩展实验**：改变 Batch Size。
+
+> **文件**：并入 `并入 `performance-analysis/llm_perf/decode_step.py` ｜ **运行**：`python llm_perf/decode_step.py`
 
 ```python
 for batch_size in [1, 2, 4, 8, 16, 32]:
@@ -7034,6 +9946,8 @@ M_KV = 2 × L × B × S × H_kv × D × Bytes
 - Bytes：每个元素的字节数。
 
 **代码实验**：KV Cache 显存计算器。
+
+> **文件**：`performance-analysis/llm_perf/kv_cache_memory.py` ｜ **运行**：`python llm_perf/kv_cache_memory.py`
 
 ```python
 def kv_cache_memory(
@@ -7282,6 +10196,8 @@ pip install nvtx
 
 **验证**：
 
+> **文件**：`performance-analysis/qwen_project/check_env.py` ｜ **运行**：`python qwen_project/check_env.py`
+
 ```python
 import torch
 
@@ -7313,6 +10229,8 @@ curl http://localhost:8000/v1/models
 ```
 
 **发送请求**：
+
+> **文件**：`performance-analysis/qwen_project/client.py`（先 `pip install openai`） ｜ **运行**：vLLM 服务启动后 `python qwen_project/client.py`
 
 ```python
 from openai import OpenAI
@@ -7414,6 +10332,8 @@ E,512,128,32,300,18,1500
 以上数据仅用于演示数据处理，不代表实际测试结果。
 
 **编写分析脚本**：
+
+> **文件**：`performance-analysis/qwen_project/analyze_results.py` ｜ **运行**：整理 benchmark.csv 后 `python qwen_project/analyze_results.py`
 
 ```python
 import pandas as pd
@@ -7886,6 +10806,8 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 
 发送请求：
 
+> **文件**：`engine-source-lab/vllm/stream_client.py` ｜ **运行**：vLLM 服务启动后 `python vllm/stream_client.py`
+
 ```python
 from openai import OpenAI
 
@@ -7909,6 +10831,8 @@ for chunk in response:
 ```
 
 进一步在源码中添加日志：
+
+> **用法**：将打印语句添加到 vLLM 源码对应位置（变量名以当前版本为准），追踪请求生命周期
 
 ```python
 print("request_id:", request_id)
@@ -7979,6 +10903,8 @@ print("scheduled_token_count:", scheduled_token_count)
 不同版本可能使用不同的状态枚举和状态转换逻辑，需要结合源码确认。
 
 **建议自己使用 Python 实现一个简化版请求管理器**：
+
+> **文件**：`engine-source-lab/scheduler/request_manager.py` ｜ **运行**：`python scheduler/request_manager.py`
 
 ```python
 from enum import Enum
@@ -8051,6 +10977,8 @@ for req in batch:
 
 **FCFS（First Come First Served）**：按照请求进入队列的时间顺序执行。
 
+> **文件**：`engine-source-lab/scheduler/fcfs_scheduler.py` ｜ **运行**：`python scheduler/fcfs_scheduler.py`
+
 ```python
 class FCFSScheduler:
 
@@ -8073,6 +11001,8 @@ class FCFSScheduler:
 - 请求到达顺序是否等于最优执行顺序？
 
 **Priority Scheduling**：按照请求优先级调度。
+
+> **文件**：`engine-source-lab/scheduler/priority_scheduler.py` ｜ **运行**：`python scheduler/priority_scheduler.py`
 
 ```python
 import heapq
@@ -8124,6 +11054,8 @@ class PriorityScheduler:
 
 **用代码模拟**：
 
+> **文件**：`engine-source-lab/scheduler/continuous_batching.py`（下文实验数据片段并入） ｜ **运行**：`python scheduler/continuous_batching.py`
+
 ```python
 class ContinuousBatching:
 
@@ -8159,6 +11091,8 @@ class ContinuousBatching:
 ```
 
 **实验数据**：
+
+> **文件**：并入 `engine-source-lab/scheduler/continuous_batching.py` ｜ **运行**：`python scheduler/continuous_batching.py`
 
 ```python
 requests = [
@@ -8201,6 +11135,8 @@ requests = [
 
 **代码实验**：模拟 Prefill 与 Decode 混合调度。
 
+> **文件**：`engine-source-lab/scheduler/prefill_decode_schedule.py` ｜ **运行**：`python scheduler/prefill_decode_schedule.py`
+
 ```python
 requests = [
     {"id": "A", "stage": "prefill", "tokens": 1024},
@@ -8237,6 +11173,8 @@ def schedule(requests, max_tokens):
 传统方式可能一次处理整个 Prompt。
 
 Chunked Prefill 可以把它分成多个 Chunk：
+
+> **文件**：`engine-source-lab/scheduler/chunked_prefill.py` ｜ **运行**：`python scheduler/chunked_prefill.py`
 
 ```python
 def split_prompt(total_tokens, chunk_size):
@@ -8287,6 +11225,8 @@ print(chunks)
 - 抢占对 TTFT 和吞吐量有什么影响？
 
 **自己实现一个简化版抢占逻辑**：
+
+> **文件**：`engine-source-lab/scheduler/preemption.py`（片段：按 4.2.7 要求扩展优先级/长度抢占） ｜ **运行**：`python scheduler/preemption.py`
 
 ```python
 def allocate_blocks(request, free_blocks):
@@ -8408,6 +11348,8 @@ M_KV = 2 × L × B × S × H_kv × D × Bytes
 
 **编写计算器**：
 
+> **文件**：`engine-source-lab/kv_cache/kv_cache_calc.py` ｜ **运行**：`python kv_cache/kv_cache_calc.py`
+
 ```python
 def calculate_kv_cache(
     layers,
@@ -8522,6 +11464,8 @@ Logical Block 1 -> Physical Block 2
 
 **第一步**：实现物理 Block 管理。
 
+> **文件**：`engine-source-lab/kv_cache/block_manager.py` ｜ **运行**：`python kv_cache/block_manager.py`
+
 ```python
 class BlockManager:
 
@@ -8566,6 +11510,8 @@ manager.show()
 ```
 
 **第二步**：实现 Logical Block 到 Physical Block 的映射。
+
+> **文件**：`engine-source-lab/kv_cache/paged_kv_cache.py` ｜ **运行**：`python kv_cache/paged_kv_cache.py`
 
 ```python
 class PagedKVCache:
@@ -8619,6 +11565,8 @@ print(cache.block_tables)
 - 多个请求能否共享同一个 Physical Block？
 
 **第三步**：增加引用计数。
+
+> **文件**：`engine-source-lab/kv_cache/shared_block_manager.py` ｜ **运行**：`python kv_cache/shared_block_manager.py`
 
 ```python
 class SharedBlockManager:
@@ -8679,6 +11627,8 @@ System Prompt:
 
 **自己实现一个简化版前缀缓存**：
 
+> **文件**：`engine-source-lab/kv_cache/prefix_cache.py` ｜ **运行**：`python kv_cache/prefix_cache.py`
+
 ```python
 import hashlib
 
@@ -8728,6 +11678,8 @@ print(cache.get([101, 102, 103, 104]))
 
 **自己实现 LRU**：
 
+> **文件**：`engine-source-lab/kv_cache/lru_cache.py` ｜ **运行**：`python kv_cache/lru_cache.py`
+
 ```python
 from collections import OrderedDict
 
@@ -8774,6 +11726,8 @@ class LRUCache:
 - Async Copy。
 
 **代码实验**：模拟 GPU 与 CPU 之间的 KV Cache 迁移。
+
+> **文件**：`engine-source-lab/kv_cache/kv_offload.py` ｜ **运行**：`python kv_cache/kv_offload.py`
 
 ```python
 import torch
@@ -8950,6 +11904,8 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 
 **测试长短请求混合负载**：
 
+> **文件**：并入 `engine-source-lab/experiments/mixed_requests.py`（长短混合请求列表）
+
 ```python
 requests = [
     {"prompt_len": 256, "output_len": 128},
@@ -9014,6 +11970,8 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 - Batch Size 与 Graph Shape。
 
 **先写一个简单实验**：
+
+> **文件**：`engine-source-lab/accel/cuda_graph_pytorch.py` ｜ **运行**：`python accel/cuda_graph_pytorch.py`
 
 ```python
 import torch
@@ -9094,6 +12052,8 @@ print("Graph:", graph_time)
 
 **先使用 Python 模拟验证过程**：
 
+> **文件**：`engine-source-lab/accel/speculative_verify.py` ｜ **运行**：`python accel/speculative_verify.py`
+
 ```python
 def verify(draft_tokens, target_tokens):
     accepted = []
@@ -9154,6 +12114,8 @@ print("Accepted count:", len(accepted))
 
 **代码学习**：先模拟多 Token 候选生成。
 
+> **文件**：`engine-source-lab/accel/mtp_candidates.py`（片段：model 为占位示意） ｜ **运行**：`python accel/mtp_candidates.py`
+
 ```python
 def generate_candidates(model, input_ids, steps=4):
     candidates = []
@@ -9185,6 +12147,8 @@ def generate_candidates(model, input_ids, steps=4):
 - Attention Backend。
 
 **代码实验**：使用 PyTorch SDPA 和 FlashAttention 做对比。
+
+> **文件**：`gpu-operator-optimization/05_attention/flash_attention.py` ｜ **运行**：`python 05_attention/flash_attention.py`（对比不同 seq_len / head_dim / dtype）
 
 ```python
 import torch
@@ -9286,6 +12250,8 @@ print(out.shape)
 - Decode 更关注每 Token 延迟和 KV Cache 读取。
 
 **代码实验**：先建立传输成本估算器。
+
+> **文件**：`engine-source-lab/accel/transfer_time.py` ｜ **运行**：`python accel/transfer_time.py`
 
 ```python
 def transfer_time(
@@ -9485,6 +12451,8 @@ Request C:
 
 **第一步**：实现最长公共前缀。
 
+> **文件**：`engine-source-lab/sglang/longest_common_prefix.py` ｜ **运行**：`python sglang/longest_common_prefix.py`
+
 ```python
 def longest_common_prefix(a, b):
 
@@ -9503,6 +12471,8 @@ print(longest_common_prefix(a, b))
 ```
 
 **第二步**：实现简单的前缀树。
+
+> **文件**：`engine-source-lab/sglang/trie.py` ｜ **运行**：`python sglang/trie.py`
 
 ```python
 class TrieNode:
@@ -9576,6 +12546,8 @@ print(tree.search_prefix([10, 20, 30, 60]))
 **需要注意**：RadixAttention 不是一种全新的 Attention 数学公式，而是 SGLang 将前缀索引、KV Cache 复用和 Attention 执行相结合的设计。
 
 **代码实验**：自己实现一个简化版 Radix Cache。
+
+> **文件**：`engine-source-lab/sglang/radix_cache.py`（依赖上文 longest_common_prefix） ｜ **运行**：`python sglang/radix_cache.py`
 
 ```python
 class RadixCache:
@@ -9875,6 +12847,8 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 
 **第二步**：构造多个不同长度的请求。
 
+> **文件**：`engine-source-lab/experiments/kv_requests.py` ｜ **运行**：vLLM 服务启动后 `python experiments/kv_requests.py`
+
 ```python
 from openai import OpenAI
 
@@ -9902,6 +12876,8 @@ for prompt in prompts:
 **第三步**：在源码中添加日志。
 
 重点观察：
+
+> **用法**：将打印语句添加到 vLLM 源码 KV Cache 分配处（变量名以当前版本为准），观察 Block 生命周期
 
 ```python
 print("request_id:", request_id)
@@ -9991,6 +12967,8 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 
 第一组：没有公共前缀。
 
+> **文件**：并入 `engine-source-lab/experiments/prefix_prompts.py`（无公共前缀组）
+
 ```python
 prompts = [
     "介绍人工智能的发展历史。",
@@ -10000,6 +12978,8 @@ prompts = [
 ```
 
 第二组：具有公共前缀。
+
+> **文件**：并入 `engine-source-lab/experiments/prefix_prompts.py`（共享 System Prompt 组） ｜ **运行**：配合实验四，两组分别压测对比 TTFT
 
 ```python
 system_prompt = """
@@ -10035,6 +13015,8 @@ prompts = [
 **实验目标**：研究长短请求混合时，Chunked Prefill 对调度公平性和延迟的影响。
 
 **设计请求**：
+
+> **文件**：`engine-source-lab/experiments/mixed_requests.py`（与 4.4.2 请求列表合并） ｜ **运行**：`python experiments/mixed_requests.py`
 
 ```python
 requests = [
@@ -10295,6 +13277,8 @@ LOCAL_RANK=0
 
 **实验 1**：实现多 GPU 分布式初始化。
 
+> **文件**：`distributed-lab/basics/distributed_init.py` ｜ **运行**：`torchrun --nproc_per_node=2 basics/distributed_init.py`（nccl 需 Linux；单卡可临时改用 gloo/CPU）
+
 ```python
 # distributed_init.py
 
@@ -10338,6 +13322,8 @@ torchrun \
 - 能够实现进程同步。
 
 **实验 2**：实现分布式张量计算。
+
+> **文件**：`distributed-lab/basics/all_reduce_demo.py` ｜ **运行**：`torchrun --nproc_per_node=2 basics/all_reduce_demo.py`（预期各 Rank 输出 3.0）
 
 ```python
 import torch
@@ -10431,6 +13417,8 @@ Y = [Y0, Y1]
 
 **代码实验**：
 
+> **文件**：`distributed-lab/basics/column_parallel_sim.py`（单卡模拟） ｜ **运行**：`python basics/column_parallel_sim.py`
+
 ```python
 import torch
 
@@ -10485,6 +13473,8 @@ Y = Y0 + Y1
 这里通常需要 AllReduce 或 ReduceScatter 等通信操作，具体取决于后续计算如何消费结果。
 
 **代码实验**：
+
+> **文件**：`distributed-lab/basics/row_parallel_sim.py`（单卡模拟） ｜ **运行**：`python basics/row_parallel_sim.py`
 
 ```python
 import torch
@@ -10551,6 +13541,8 @@ Layer 0~15           Layer 16~31
 
 **实验 1**：使用 PyTorch 实现 Pipeline 通信。
 
+> **文件**：`distributed-lab/basics/pipeline_send_recv.py` ｜ **运行**：`torchrun --nproc_per_node=2 basics/pipeline_send_recv.py`
+
 ```python
 import torch
 import torch.distributed as dist
@@ -10607,6 +13599,8 @@ dist.destroy_process_group()
 - 推理 DP：不同 GPU 副本独立处理请求，通常不需要梯度同步。
 
 **实验**：模拟推理 DP。
+
+> **文件**：`distributed-lab/basics/dp_inference.py` ｜ **运行**：`torchrun --nproc_per_node=2 basics/dp_inference.py`
 
 ```python
 import torch
@@ -10676,6 +13670,8 @@ dist.destroy_process_group()
 - Grouped GEMM。
 
 **实验 1**：模拟 Expert 分配。
+
+> **文件**：`distributed-lab/basics/expert_routing.py`（单卡模拟） ｜ **运行**：`python basics/expert_routing.py`
 
 ```python
 import torch
@@ -10816,6 +13812,8 @@ GPU 1: [5, 7, 9]
 
 **实验**：
 
+> **文件**：`distributed-lab/collectives/all_reduce.py` ｜ **运行**：`torchrun --nproc_per_node=2 collectives/all_reduce.py`
+
 ```python
 import torch
 import torch.distributed as dist
@@ -10872,6 +13870,8 @@ GPU 1: [1, 2, 3, 4]
 
 **代码**：
 
+> **文件**：`distributed-lab/collectives/all_gather.py` ｜ **运行**：`torchrun --nproc_per_node=2 collectives/all_gather.py`
+
 ```python
 import torch
 import torch.distributed as dist
@@ -10925,6 +13925,8 @@ GPU 1: [10, 12]
 ```
 
 **代码**：
+
+> **文件**：`distributed-lab/collectives/reduce_scatter.py` ｜ **运行**：`torchrun --nproc_per_node=2 collectives/reduce_scatter.py`
 
 ```python
 import torch
@@ -10982,6 +13984,8 @@ dist.destroy_process_group()
 - Communication Imbalance。
 
 **代码**：
+
+> **文件**：`distributed-lab/collectives/all_to_all.py` ｜ **运行**：`torchrun --nproc_per_node=2 collectives/all_to_all.py`
 
 ```python
 import torch
@@ -11101,6 +14105,8 @@ T_comm = α + S / B
 - Communication Efficiency。
 
 **实验**：编写一个 NCCL 通信 Benchmark。
+
+> **文件**：`distributed-lab/collectives/nccl_bench.py` ｜ **运行**：`torchrun --nproc_per_node=2 collectives/nccl_bench.py`（正式测试加 warmup 并报 P50/P95）
 
 ```python
 import torch
@@ -11771,6 +14777,8 @@ print(f"KV Cache: {memory:.2f} GB")
 - 比较传输前后的 Tensor。
 - 测量传输时间。
 
+> **文件**：`distributed-lab/pd/kv_transfer.py` ｜ **运行**：`torchrun --nproc_per_node=2 pd/kv_transfer.py`
+
 ```python
 import torch
 import torch.distributed as dist
@@ -11839,6 +14847,8 @@ dist.destroy_process_group()
 重点理解它们在 KV Cache 传输、存储、调度和复用中的职责区别。
 
 **代码实验**：实现一个简单 KV Cache Connector 接口。
+
+> **文件**：`distributed-lab/pd/kv_connector.py`（接口定义：按 5.4.4 实现本地 GPU 版本）
 
 ```python
 class KVConnector:
@@ -11910,6 +14920,8 @@ class KVConnector:
 - Goodput。
 
 **实验**：编写一个简单的 PD Scheduler。
+
+> **文件**：`distributed-lab/pd/pd_scheduler.py` ｜ **运行**：`python pd/pd_scheduler.py`
 
 ```python
 class PDScheduler:
